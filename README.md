@@ -6,9 +6,25 @@ Submit a research question. Five graph stages plan it, retrieve evidence, synthe
 check every claim against the sources actually retrieved, and draft a report. The workflow then
 **pauses for a human** — and nothing can be exported until a reviewer approves it.
 
-> **Status: in active development — Milestone 8 of 8.** Everything documented here is
-> implemented and verified; the status table below says what is not. The application has never
-> run anywhere but a local Docker host.
+> **Status: feature-complete (8 of 8 milestones).** Runs end to end with one
+> `docker compose up` and no API keys. It is not publicly hosted yet; the deployment procedure
+> is prepared and the remaining gate is listed under [Known limitations](#known-limitations).
+
+**At a glance**
+
+| | |
+|---|---|
+| **What it is** | A multi-agent research workflow with a durable human approval gate and citation-bound claims |
+| **Stack** | Python · FastAPI · LangGraph · arq workers · PostgreSQL · Redis · React + TypeScript · Docker Compose |
+| **Engineering highlights** | Restart-safe interrupt/resume, idempotent background jobs, provider-agnostic LLM gateway, spend and rate limits, prompt-injection containment |
+| **Evidence** | Unit, integration and 33 Playwright end-to-end specs; a reproducible grounding evaluation; 20 architecture decision records |
+| **Try it** | `docker compose up --build`, then open http://localhost:8080 ([Quick start](#quick-start)) |
+
+![A 30-second walkthrough: submit a question, watch the five stages run, inspect claims, sources and the workflow, request a revision, then approve and unlock export](docs/demo/agentflow-demo.gif)
+
+*30-second walkthrough recorded against the local stack in offline demo mode
+([MP4 version](docs/demo/agentflow-demo.mp4)). Submit a question, watch the five stages run,
+inspect claims and sources, request a revision, then approve to unlock export.*
 
 ![The review interface at the approval gate](docs/screenshots/02-report.png)
 
@@ -350,11 +366,11 @@ fabricated citations still do not resolve, and the limitations section still rep
 
 Stated because a portfolio project that lists none is not being honest.
 
-- **Not deployed.** It has run only on a local Docker host. Five gates must be cleared before
-  any public deployment — access control, a daily spend ceiling, per-session task limits, rate
-  limiting reviewed under real traffic, and hosted secret handling. Three of those are
-  currently settings that do nothing, and are labelled as such in the code, in `.env.example`
-  and in the docs.
+- **Not publicly hosted yet.** It has run only on a local Docker host. Five gates must be
+  cleared before any public deployment. Four are implemented and tested: access control,
+  daily usage and spend ceilings, per-session task limits, and rate limiting under concurrency
+  and Redis failure. The fifth, hosted secret handling, is a written procedure that has not
+  been executed because no host exists yet ([deployment gates](docs/security.md#deployment-blockers)).
 - **No performance or load figures.** None are measured, so none are claimed.
 - **Live evidence is from free models only.** The paid profile is implemented, disabled and
   untested. Free preview models are materially weaker, and the live results were produced with
