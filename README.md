@@ -17,7 +17,7 @@ check every claim against the sources actually retrieved, and draft a report. Th
 | **What it is** | A multi-agent research workflow with a durable human approval gate and citation-bound claims |
 | **Stack** | Python · FastAPI · LangGraph · arq workers · PostgreSQL · Redis · React + TypeScript · Docker Compose |
 | **Engineering highlights** | Restart-safe interrupt/resume, idempotent background jobs, provider-agnostic LLM gateway, spend and rate limits, prompt-injection containment |
-| **Evidence** | Unit, integration and 33 Playwright end-to-end specs; a reproducible grounding evaluation; 20 architecture decision records |
+| **Evidence** | Unit, integration and 34 Playwright end-to-end specs (33 in Chromium, plus the full research journey in Firefox); a reproducible grounding evaluation; 20 architecture decision records |
 | **Try it** | `docker compose up --build`, then open http://localhost:8080 ([Quick start](#quick-start)) |
 
 ![A 30-second walkthrough: submit a question, watch the five stages run, inspect claims, sources and the workflow, request a revision, then approve and unlock export](docs/demo/agentflow-demo.gif)
