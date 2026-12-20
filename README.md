@@ -397,7 +397,7 @@ Stated because a portfolio project that lists none is not being honest.
 | M7A | Deployment preparation, hosting assessment, security gates | complete |
 | M7B | Publication readiness | complete |
 | M8 | Final review and publication preparation | **complete — awaiting review** |
-| M8 | Completion report | not started |
+| M8 | Completion report | **written — awaiting owner approval** ([report](docs/milestones/m8-report.md)) |
 
 Each milestone has a report in [`docs/milestones/`](docs/milestones/) recording what was
 verified, what was not, and what went wrong.

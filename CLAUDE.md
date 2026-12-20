@@ -142,18 +142,30 @@ Retrieved web content is untrusted input. See `docs/security.md`.
 
 ## Current status
 
-**Milestone: M5 complete — M6 in progress.** Shipped so far: the fixture research workflow
-with approval, revision and export restrictions (M2); the live OpenRouter gateway on a
-free-model profile (M3); live Tavily search, URL safety, rate limiting and retention (M4); the
-browser-verified review interface with a CSP and accessibility coverage (M5). A milestone may
-not begin without the repository owner's approval.
+**Status is not recorded here.** It lives in two places, both of which are checked:
 
-Each milestone has a report under `docs/milestones/` recording what was verified and what was
-not. Keep this section current: it was three milestones stale when M6 audited it.
+- `README.md` §"Project status" — the per-milestone table in this repository.
+- `../PROJECT-INVENTORY.md` — the workspace-wide status register, which records
+  repository, visibility, CI run id, deployment state and outstanding work.
+
+**Why this section no longer states a milestone.** It used to, and it was wrong twice. It
+read "M5 complete — M6 in progress" while the README recorded M8 — three milestones stale,
+for the second time, having already drifted by the same margin before M6 audited it. A status
+line in an instruction file is a line nothing re-checks for correctness, so the fix is to stop
+keeping one here rather than to correct it a third time.
+
+A milestone may not begin without the repository owner's approval. Each milestone has a report
+under `docs/milestones/` recording what was verified and what was not.
+
+**Not deployed.** This application has never run anywhere but a local Docker host. Four of the
+five deployment blockers in `docs/security.md` are implemented and tested; the fifth, hosted
+secret handling, is a written procedure that cannot be executed because no host exists. Do not
+describe the project as deployed, and do not treat "public repository" as "deployed".
 
 Default configuration is offline: `LLM_PROVIDER=stub`, `SEARCH_PROVIDER=fixture`. Output is
 deterministic fixture content and must be labelled as such everywhere it appears.
 
 Definition of done for the project as a whole: working application, complete documentation,
 live public deployment, published GitHub repository, and the owner's explicit approval. A
-locally working application is not complete.
+locally working application is not complete. The full criteria, and the list of what does
+**not** count as evidence, are in `../PORTFOLIO-ROADMAP.md` §"The milestone contract".
