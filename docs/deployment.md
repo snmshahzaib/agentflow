@@ -282,14 +282,60 @@ head` and the API waits for it to complete successfully.
 ## Health checks
 
 ```bash
-curl -fsS https://$DEPLOY_DOMAIN/ready | jq        # database, queue, llm
-curl -fsS https://$DEPLOY_DOMAIN/health            # liveness only
-docker compose ps                                  # every service healthy
+# External readiness -- database, queue, llm, each reported separately.
+curl -fsS https://$DEPLOY_DOMAIN/ready | jq
+
+# API liveness -- from inside the container. See the warning below.
+docker compose exec -T api curl -fsS http://127.0.0.1:8000/health
+
+# Container health, including the API's image-level HEALTHCHECK.
+docker compose ps
 ```
 
-`/ready` reports each component separately and returns `ready: false` if any
-is down — verified by stopping Redis and watching it flip, then recover
-without restarting the API.
+`/ready` reports each component separately and returns `ready: false` if any is
+down — verified by stopping Redis and watching it flip, then recover without
+restarting the API.
+
+### ⚠ Do not check `/health` through the frontend
+
+`frontend/nginx.conf` proxies `/api/`, `/docs`, `/openapi.json` and
+`location = /ready` to the API. **There is no `/health` location**, so a request
+for it falls through to `location /` → `try_files $uri $uri/ /index.html` and is
+answered by the SPA.
+
+Measured against the real `nginx.conf`, with and without the API running:
+
+| Request | API running | API stopped |
+|---|---|---|
+| `https://$DOMAIN/ready` | `200` + the readiness JSON | **`502`** — `curl -fsS` fails, correctly |
+| `https://$DOMAIN/health` | `200` + `<!doctype html>` | **`200`** + `<!doctype html>` — **`curl -fsS` still succeeds** |
+
+So `curl -fsS https://$DOMAIN/health` reports success while the API is entirely
+down. It is not a liveness check; it is a check that nginx is serving the SPA.
+**Use `/ready` externally, and `/health` only from inside the container.**
+
+A quick way to tell which one you are talking to:
+
+```bash
+curl -s https://$DEPLOY_DOMAIN/health | head -c 40
+#   starts with "<!doctype html" -> you are reading the SPA, not a probe
+```
+
+### Container health
+
+`backend/Dockerfile` defines
+
+```dockerfile
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=4 \
+    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+```
+
+so the API container reports `healthy`/`unhealthy` in `docker compose ps` even
+though the Compose files declare no `healthcheck:` for it — it is carried by the
+image. Postgres, Redis and the worker declare theirs in `docker-compose.yml`.
+`caddy`, `frontend` and `migrate` have none: for those, `restart: always` covers
+a crash, but a hung-but-listening process is caught only by the HTTP checks
+above.
 
 Post-deploy verification, in order:
 
@@ -298,8 +344,10 @@ scripts/smoke-test.sh https://$DEPLOY_DOMAIN       # submit -> gate -> approve
 scripts/abuse-check.sh https://$DEPLOY_DOMAIN      # limits, isolation, outage
 ```
 
-`abuse-check.sh` refuses to run against anything but the offline profile, so
-it cannot hammer a live deployment.
+`abuse-check.sh` asks the stack which providers it is running and refuses to
+continue unless they are `stub fixture`, so it cannot hammer a live-model
+deployment. The offline profile is what this deployment runs, so it does apply
+here.
 
 ## Rollback
 
