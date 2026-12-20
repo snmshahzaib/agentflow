@@ -91,10 +91,161 @@ Rules that the rest of the system already enforces:
 `SEARCH_PROVIDER=fixture`.** Then there is no provider credential on the host
 at all, which is the strongest form of secret handling available.
 
+## Host hardening
+
+**Do this before deploying, in the order given.** The compose topology publishes
+only Caddy's 80/443, so the application's own attack surface is small — but the
+host arrives from the provider with password SSH enabled and root reachable, and
+that is the part the compose file cannot fix.
+
+**Precondition:** create the server with your SSH key selected, so the provider
+installs it at `/root/.ssh/authorized_keys`. If you created it with a password
+instead, upload your key first — step 1 copies from that file and there is
+nothing to copy otherwise.
+
+```bash
+# 1. A non-root user with sudo, and your key.
+adduser --disabled-password --gecos "" deploy
+usermod -aG sudo deploy
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+install -m 600 -o deploy -g deploy /root/.ssh/authorized_keys \
+  /home/deploy/.ssh/authorized_keys
+
+# The account has NO password (--disabled-password), so password sudo can never
+# succeed. Grant passwordless sudo, or the user can log in but not administer.
+echo 'deploy ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/deploy
+chmod 440 /etc/sudoers.d/deploy
+visudo -c                      # must print "parsed OK" before you rely on it
+```
+
+```bash
+# 2. PROVE the key works before you disable anything.
+#    From your laptop, in a SECOND terminal -- keep the root shell open:
+#        ssh deploy@<host> 'sudo -n true && echo SUDO-OK'
+#    Do not continue until that prints SUDO-OK.
+```
+
+```bash
+# 3. Key-only, no root. Cloud images Include /etc/ssh/sshd_config.d/*.conf at
+#    the TOP of sshd_config, and sshd takes the FIRST value it obtains for each
+#    parameter -- so a cloud-init drop-in saying "PasswordAuthentication yes"
+#    silently beats anything written into the main file. Write a drop-in that
+#    sorts last instead, and neutralise the main file too.
+cat > /etc/ssh/sshd_config.d/99-hardening.conf <<'EOF'
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
+chmod 644 /etc/ssh/sshd_config.d/99-hardening.conf
+
+# Any earlier drop-in that re-enables password auth must go.
+grep -rlE '^\s*PasswordAuthentication\s+yes' /etc/ssh/sshd_config.d/ 2>/dev/null \
+  | grep -v 99-hardening.conf \
+  | xargs -r sed -i 's/^\s*PasswordAuthentication\s\+yes/PasswordAuthentication no/'
+
+sed -i 's/^#*PermitRootLogin.*/PermitRootLogin no/'               /etc/ssh/sshd_config
+sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
+
+sshd -t || { echo "sshd config is INVALID -- do not reload"; exit 1; }
+sshd -T | grep -E '^(permitrootlogin|passwordauthentication)'   # the EFFECTIVE values
+#   must read: permitrootlogin no / passwordauthentication no
+systemctl reload ssh 2>/dev/null || systemctl reload sshd
+```
+
+`sshd -T` prints the configuration sshd will actually use, drop-ins resolved.
+**Trust it over the file contents** — it is the only check that sees through the
+`Include` ordering described above.
+
+```bash
+# 4. Firewall: SSH, HTTP, HTTPS, nothing else.
+#    Allow 22 BEFORE enabling, or enabling ends your own session.
+ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp
+ufw default deny incoming
+ufw default allow outgoing
+ufw --force enable
+```
+
+```bash
+# 5. Docker's group only exists once Docker does, so this comes after the
+#    install in "Deploying" below -- not here.
+#        usermod -aG docker deploy && newgrp docker
+```
+
+Verify, from your laptop, that the result is what you intended:
+
+```bash
+ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no deploy@$HOST
+#   expect: "Permission denied (publickey)"
+ssh root@$HOST
+#   expect: "Permission denied (publickey)"
+ssh deploy@$HOST 'sudo -n true && echo SUDO-OK'
+#   expect: SUDO-OK
+```
+
+```bash
+# On the host:
+ufw status verbose                        # 22, 80, 443 ALLOW; default deny incoming
+ss -ltnpH | grep -vE '127\.0\.0\.1|::1'   # expect only :22, :80, :443
+```
+
+### The firewall will not save you here — check the published ports
+
+**Docker publishes ports by writing `DOCKER` chain rules into iptables, which
+`ufw` does not filter.** A container that publishes a port is reachable from the
+internet regardless of `ufw` policy. `ufw deny` is simply not in that path.
+
+**This matters, because the documented deploy command publishes more than Caddy.**
+It composes two files, and **Compose concatenates `ports` lists rather than
+replacing them**, so the base file's development port mappings survive into
+production. Rendered with `docker compose config`, the result is:
+
+| Service | Published | Protected by |
+|---|---|---|
+| caddy | `0.0.0.0:80`, `0.0.0.0:443` | intended — this is the public listener |
+| api | `0.0.0.0:8000` | bypasses Caddy, and with it TLS and the edge headers |
+| frontend | `0.0.0.0:8080` | as above |
+| **postgres** | **`0.0.0.0:5433`** | **`POSTGRES_PASSWORD` alone** |
+| **redis** | **`0.0.0.0:6380`** | **nothing — Redis has no password set** |
+
+**Close them in the production override before deploying.** Compose needs an
+explicit reset, because an empty list would otherwise merge to no effect:
+
+```yaml
+# deploy/docker-compose.prod.yml
+services:
+  postgres: { ports: !override [] }
+  redis:    { ports: !override [] }
+  api:      { ports: !override [] }
+  frontend: { ports: !override [] }
+```
+
+`!override` requires Compose v2.24 or newer (`docker compose version`).
+
+**Then verify it, rather than assuming it.** Reading the override file alone is
+what hid this in the first place — only the merged render is authoritative:
+
+```bash
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml config \
+  | grep -E 'published|^  [a-z]+:'
+#   expect published: only 80, 443 -- nothing else
+```
+
+Confirm the same from off-host, which is the claim that actually matters:
+
+```bash
+nc -vz -w3 $HOST 5433 && echo "POSTGRES IS EXPOSED -- stop and fix"   # expect refused/timeout
+nc -vz -w3 $HOST 6380 && echo "REDIS IS EXPOSED -- stop and fix"      # expect refused/timeout
+nc -vz -w3 $HOST 8000 && echo "API BYPASSES CADDY -- stop and fix"    # expect refused/timeout
+```
+
 ## Deploying
 
 ```bash
-# 1. Host prerequisites: Docker Engine + the compose plugin, ports 80/443 open.
+# 1. Host prerequisites. Run "Host hardening" above FIRST, then as deploy:
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker deploy && newgrp docker   # the group exists only now
+docker compose version                            # the plugin ships with the above
+
 # 2. Clone and configure.
 git clone https://github.com/snmshahzaib/agentflow.git && cd agentflow
 cp deploy/.env.production.example .env && $EDITOR .env    # see above
