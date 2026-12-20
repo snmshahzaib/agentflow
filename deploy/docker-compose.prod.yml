@@ -4,12 +4,20 @@
 #
 # What it changes, and why each change matters:
 #
-#   * Postgres and Redis stop publishing host ports. In development they are
-#     published so tests can reach them; on a public host that would expose a
-#     database to the internet, and a Docker published port bypasses many
-#     host firewalls because it is a DNAT rule rather than an INPUT rule.
-#   * The API and frontend bind to localhost only. Caddy terminates TLS and
-#     proxies to them, so nothing listens on a public interface except Caddy.
+#   * Postgres, Redis, the API and the frontend publish no host port at all.
+#     Caddy reaches the frontend over the Compose network, and the API and
+#     worker reach Postgres and Redis by service name, so none of them needs a
+#     host binding in production -- the published ports exist only so that
+#     development tooling can reach them.
+#
+#     This used to be done by giving each port variable a "127.0.0.1:" prefix
+#     in .env, which bound them to loopback. That worked, but it depended on
+#     the operator keeping the prefix: setting POSTGRES_HOST_PORT=5433 by
+#     hand, or copying a development .env, silently published a database on
+#     0.0.0.0. A Docker published port is a DNAT rule rather than an INPUT
+#     rule, so a host firewall does not close it either. `!override []`
+#     removes the mapping outright, so there is no prefix left to forget.
+#   * Caddy alone publishes: 80 and 443 TCP, and 443 UDP for HTTP/3.
 #   * Restart policies become `always`, so a reboot brings the stack back.
 #   * Memory limits are set, so one runaway container cannot take the host
 #     down with it.
@@ -18,9 +26,10 @@
 
 services:
   postgres:
-    # No `ports:` key: an overlay cannot remove or replace one. The bind
-    # address is supplied through POSTGRES_HOST_PORT, which the base file
-    # substitutes whole -- "127.0.0.1:5433" becomes "127.0.0.1:5433:5432".
+    # Compose MERGES port lists rather than replacing them, so an empty list
+    # here would be appended and change nothing. `!override` replaces the base
+    # file's list instead, which is what actually removes the mapping.
+    ports: !override []
     restart: always
     deploy:
       resources:
@@ -33,6 +42,7 @@ services:
         max-file: "3"
 
   redis:
+    ports: !override []
     restart: always
     # Persistence matters: Redis holds the job queue. Losing it mid-run would
     # strand queued tasks until the orphan sweep re-queues them.
@@ -49,12 +59,11 @@ services:
     logging: *logging
 
   api:
+    # Reached only through Caddy -> frontend -> api, all over the Compose
+    # network. Publishing it on the host would bypass Caddy, and with it TLS
+    # and the edge headers.
+    ports: !override []
     restart: always
-    # No `ports:` here. Compose *merges* port lists rather than replacing
-    # them, so an overlay entry is appended and the base file's public
-    # binding survives -- which was verified to leave 0.0.0.0:8000 open
-    # alongside the localhost one. The bind address comes from API_PORT
-    # instead (see deploy/.env.production.example).
     environment:
       APP_ENV: production
     deploy:
@@ -74,9 +83,9 @@ services:
     logging: *logging
 
   frontend:
+    # Caddy proxies to frontend:80 over the Compose network; no host binding.
+    ports: !override []
     restart: always
-    # Same as the API: the bind address is set through FRONTEND_PORT, not by
-    # an overlay `ports:` entry that would merely be appended.
     deploy:
       resources:
         limits:

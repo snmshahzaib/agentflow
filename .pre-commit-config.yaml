@@ -24,6 +24,15 @@ repos:
         args: ["--maxkb=512"]
       - id: check-merge-conflict
       - id: check-yaml
+        # The production overlay uses Compose's `!override` merge tag, which is
+        # a Compose-specific YAML tag that check-yaml's loader cannot construct.
+        # It is excluded here and checked by the entry below instead, so it is
+        # still validated -- just by a loader that knows the tag.
+        exclude: ^deploy/docker-compose\.prod\.yml$
+      - id: check-yaml
+        name: check yaml (compose merge tags)
+        files: ^deploy/docker-compose\.prod\.yml$
+        args: ["--unsafe"]
       - id: check-toml
       - id: check-json
         exclude: ^frontend/(tsconfig|tsconfig\..*)\.json$

@@ -188,27 +188,29 @@ ufw status verbose                        # 22, 80, 443 ALLOW; default deny inco
 ss -ltnpH | grep -vE '127\.0\.0\.1|::1'   # expect only :22, :80, :443
 ```
 
-### The firewall will not save you here — check the published ports
+### The firewall will not save you here — only Caddy may publish
 
 **Docker publishes ports by writing `DOCKER` chain rules into iptables, which
 `ufw` does not filter.** A container that publishes a port is reachable from the
-internet regardless of `ufw` policy. `ufw deny` is simply not in that path.
+internet regardless of `ufw` policy. `ufw deny` is simply not in that path. So
+the question is never "is the firewall closed" but "what is published at all".
 
-**This matters, because the documented deploy command publishes more than Caddy.**
-It composes two files, and **Compose concatenates `ports` lists rather than
-replacing them**, so the base file's development port mappings survive into
-production. Rendered with `docker compose config`, the result is:
+**The production overlay now answers that structurally: Postgres, Redis, the API
+and the frontend publish nothing.** Caddy reaches the frontend over the Compose
+network, and the API and worker reach Postgres and Redis by service name, so no
+host binding is needed in production.
 
-| Service | Published | Protected by |
+| Service | Published in production | Reached how |
 |---|---|---|
-| caddy | `0.0.0.0:80`, `0.0.0.0:443` | intended — this is the public listener |
-| api | `0.0.0.0:8000` | bypasses Caddy, and with it TLS and the edge headers |
-| frontend | `0.0.0.0:8080` | as above |
-| **postgres** | **`0.0.0.0:5433`** | **`POSTGRES_PASSWORD` alone** |
-| **redis** | **`0.0.0.0:6380`** | **nothing — Redis has no password set** |
+| **caddy** | **80/tcp, 443/tcp, 443/udp** | the public listener — intended |
+| api | nothing | `caddy -> frontend -> api:8000` over the Compose network |
+| frontend | nothing | `caddy -> frontend:80` over the Compose network |
+| postgres | nothing | `postgres:5432`, from api/worker/migrate |
+| redis | nothing | `redis:6379`, from api/worker |
 
-**Close them in the production override before deploying.** Compose needs an
-explicit reset, because an empty list would otherwise merge to no effect:
+This is done with Compose's `!override` tag, because **Compose concatenates
+`ports` lists rather than replacing them** — an empty list in the overlay would
+be appended to the base file's entry and change nothing:
 
 ```yaml
 # deploy/docker-compose.prod.yml
@@ -219,18 +221,35 @@ services:
   frontend: { ports: !override [] }
 ```
 
-`!override` requires Compose v2.24 or newer (`docker compose version`).
+**`!override` requires Compose v2.24.4 or newer** — check with
+`docker compose version`. Installing via `get.docker.com` gives a far newer one.
 
-**Then verify it, rather than assuming it.** Reading the override file alone is
-what hid this in the first place — only the merged render is authoritative:
+#### Why this replaced the bind-address approach
+
+Before this, the same protection came from giving each port variable a
+`127.0.0.1:` prefix in `.env`, which Compose substitutes whole, so
+`POSTGRES_HOST_PORT=127.0.0.1:5433` became `127.0.0.1:5433:5432` and bound to
+loopback. **That worked** — `deploy/.env.production.example` still carries those
+prefixes, and a deployment using it published nothing on a public interface.
+
+It was replaced because it depended on the operator keeping the prefix. Setting
+`POSTGRES_HOST_PORT=5433` by hand, or copying a development `.env`, published a
+database on `0.0.0.0` with nothing but `POSTGRES_PASSWORD` in front of it — and
+Redis, which runs without `--requirepass`, with nothing in front of it at all.
+`!override` removes the mapping outright, so there is no prefix left to forget
+and the result no longer depends on which `.env` is used.
+
+**Verify the merged render, not the overlay file.** Reading the overlay alone
+shows no `ports:` entries for these services and tells you nothing about what
+the base file contributes:
 
 ```bash
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml config \
-  | grep -E 'published|^  [a-z]+:'
-#   expect published: only 80, 443 -- nothing else
+  | grep -A2 -E '^\s+ports:'
+#   expect published: 80, 443, 443/udp -- and nothing else
 ```
 
-Confirm the same from off-host, which is the claim that actually matters:
+Then confirm from off-host, which is the claim that actually matters:
 
 ```bash
 nc -vz -w3 $HOST 5433 && echo "POSTGRES IS EXPOSED -- stop and fix"   # expect refused/timeout
