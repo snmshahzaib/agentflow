@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.adapters.ratelimit.base import RateLimitDecision
@@ -314,22 +315,6 @@ class TestConcurrentSubmissions:
         assert accepted, "no submission was admitted, so the limit proved nothing"
         assert len(_recorded.runs) == len(accepted)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Known application defect, fix not yet approved. TaskService.create "
-            "does check-then-insert: it SELECTs for (session_id, "
-            "idempotency_key) and INSERTs when nothing is found "
-            "(app/services/task_service.py:107-127). Concurrent retries all "
-            "pass the SELECT before any INSERT commits, so they all insert. "
-            "uq_research_tasks_idempotency correctly rejects the duplicates, "
-            "but IntegrityError is caught nowhere in app/, so the losing "
-            "requests raise instead of returning the task that won -- a 500 "
-            "behind uvicorn. The fix is to catch IntegrityError, roll back to a "
-            "savepoint and re-SELECT. strict=True so this fails the moment the "
-            "defect is fixed, forcing the marker to be removed."
-        ),
-    )
     async def test_an_idempotency_key_survives_concurrent_retries(
         self, concurrent_db: ConcurrentDb
     ) -> None:
@@ -361,8 +346,14 @@ class TestConcurrentSubmissions:
         raised = [r for r in responses if isinstance(r, BaseException)]
         assert not raised, f"requests raised instead of responding: {raised!r}"
 
-        ids = {r.json()["id"] for r in responses if r.status_code == 202}
-        assert len(ids) == 1
+        # Every one of the five, not just the ones that happened to be
+        # accepted: filtering by status first would let a 500 pass unnoticed as
+        # long as one sibling answered.
+        codes = sorted({r.status_code for r in responses})
+        assert codes == [202], f"expected every response to be 202, got {codes}"
+
+        ids = {r.json()["id"] for r in responses}
+        assert len(ids) == 1, f"expected one task id across all five, got {ids}"
 
         # And the row really is unique in the database, not merely in the
         # responses the application chose to return.
@@ -376,6 +367,323 @@ class TestConcurrentSubmissions:
                 )
             )
             assert rows.scalar_one() == 1
+
+
+class TestIdempotencyRecovery:
+    """The recovery path must be specific to the idempotency constraint.
+
+    Recovering from the wrong IntegrityError would report someone else's
+    conflict as a successful idempotent retry, which is worse than a 500: the
+    caller is told a task exists when the real fault went unreported.
+    """
+
+    @staticmethod
+    async def _integrity_error(factory: Any, make_conflict: Any) -> IntegrityError:
+        """Provoke a real IntegrityError from PostgreSQL and hand it back.
+
+        Built by the database, not constructed in the test: the point is to
+        check the detector against the exception shape the driver really
+        produces, including where the constraint name ends up.
+        """
+        async with factory() as session:
+            try:
+                await make_conflict(session)
+            except IntegrityError as exc:
+                await session.rollback()
+                return exc
+        raise AssertionError("expected an IntegrityError, got none")
+
+    async def test_the_detector_accepts_only_the_idempotency_constraint(
+        self, concurrent_db: ConcurrentDb
+    ) -> None:
+        from app.services.task_service import _is_idempotency_conflict
+
+        factory = concurrent_db.factory
+        owner = concurrent_db.track(new_session_id())
+
+        async def duplicate_idempotency_key(session: AsyncSession) -> None:
+            for _ in range(2):
+                session.add(
+                    ResearchTask(
+                        session_id=owner,
+                        idempotency_key="same-key",
+                        question=QUESTION,
+                        constraints_json={},
+                        status=TaskStatus.QUEUED,
+                        search_mode=SearchMode.FIXTURE,
+                        llm_provider=LLMProvider.STUB,
+                        max_tokens_budget=1000,
+                        max_calls_budget=5,
+                    )
+                )
+                await session.flush()
+
+        async def duplicate_graph_thread_id(session: AsyncSession) -> None:
+            for _ in range(2):
+                session.add(
+                    ResearchTask(
+                        session_id=owner,
+                        question=QUESTION,
+                        constraints_json={},
+                        status=TaskStatus.QUEUED,
+                        search_mode=SearchMode.FIXTURE,
+                        llm_provider=LLMProvider.STUB,
+                        max_tokens_budget=1000,
+                        max_calls_budget=5,
+                        graph_thread_id="collides",
+                    )
+                )
+                await session.flush()
+
+        async def question_too_short(session: AsyncSession) -> None:
+            session.add(
+                ResearchTask(
+                    session_id=owner,
+                    question="short",
+                    constraints_json={},
+                    status=TaskStatus.QUEUED,
+                    search_mode=SearchMode.FIXTURE,
+                    llm_provider=LLMProvider.STUB,
+                    max_tokens_budget=1000,
+                    max_calls_budget=5,
+                )
+            )
+            await session.flush()
+
+        idempotency = await self._integrity_error(factory, duplicate_idempotency_key)
+        thread_id = await self._integrity_error(factory, duplicate_graph_thread_id)
+        check = await self._integrity_error(factory, question_too_short)
+
+        # The one the recovery path exists for.
+        assert _is_idempotency_conflict(idempotency) is True
+        # A different unique constraint on the same table, which is the case
+        # most likely to be mistaken for it.
+        assert _is_idempotency_conflict(thread_id) is False
+        # And a non-unique integrity failure.
+        assert _is_idempotency_conflict(check) is False
+
+        # An error whose constraint cannot be identified at all must not be
+        # recovered from either: unknown means re-raise, not "probably ours".
+        opaque = IntegrityError("INSERT ...", None, Exception("no constraint info"))
+        assert _is_idempotency_conflict(opaque) is False
+
+    async def test_the_losing_request_recovers_the_winning_task(
+        self, concurrent_db: ConcurrentDb
+    ) -> None:
+        """The recovery path itself, exercised deterministically.
+
+        The five-way concurrent test asserts the right *outcome*, but it does
+        not reliably reach this code: the requests are rarely simultaneous
+        enough at the lookup, so the early idempotent hit usually answers them
+        and the recovery branch never runs. Coverage confirmed that.
+
+        So the race is staged exactly where it bites. Another request commits
+        the same key in the window between this request's lookup and its
+        insert, which is the only window that matters, and then the real flush
+        runs and the real constraint rejects it.
+        """
+        from app.services.task_service import TaskService
+
+        owner = concurrent_db.track(new_session_id())
+        key = f"idem-{uuid.uuid4().hex[:8]}"
+        winner_id: uuid.UUID | None = None
+
+        async with concurrent_db.factory() as session:
+            queue = RecordingQueue()
+            service = TaskService(session=session, settings=make_settings(), queue=queue)
+            real_flush = session.flush
+            calls = {"n": 0}
+
+            async def flush_after_a_racer_commits(*args: Any, **kwargs: Any) -> None:
+                nonlocal winner_id
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    async with concurrent_db.factory() as other:
+                        row = ResearchTask(
+                            session_id=owner,
+                            idempotency_key=key,
+                            question=QUESTION,
+                            constraints_json={},
+                            status=TaskStatus.QUEUED,
+                            search_mode=SearchMode.FIXTURE,
+                            llm_provider=LLMProvider.STUB,
+                            max_tokens_budget=1000,
+                            max_calls_budget=5,
+                        )
+                        other.add(row)
+                        await other.commit()
+                        winner_id = row.id
+                await real_flush(*args, **kwargs)
+
+            session.flush = flush_after_a_racer_commits  # type: ignore[method-assign]
+            recovered = await service.create(
+                session_id=owner, question=QUESTION, idempotency_key=key
+            )
+            session.flush = real_flush  # type: ignore[method-assign]
+
+            assert winner_id is not None, "the staged racer did not commit"
+            assert recovered.id == winner_id, "recovered the wrong task"
+            # The losing request started nothing, so it must not have queued a
+            # run -- that is the winner's job and it already did it.
+            assert queue.runs == []
+            await session.commit()
+
+        async with concurrent_db.factory() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(ResearchTask)
+                .where(
+                    ResearchTask.session_id == owner,
+                    ResearchTask.idempotency_key == key,
+                )
+            )
+            assert count == 1, "the losing insert must not have survived"
+
+    async def test_a_conflict_with_no_recoverable_row_is_re_raised(
+        self, concurrent_db: ConcurrentDb
+    ) -> None:
+        """The constraint fired, but the row is not there.
+
+        That combination should not happen, and precisely because it should not
+        happen it must not be reported as a successful idempotent retry. The
+        lookup is forced to miss so the guard is exercised rather than trusted.
+        """
+        from app.services import task_service as module
+        from app.services.task_service import TaskService
+
+        owner = concurrent_db.track(new_session_id())
+        key = f"idem-{uuid.uuid4().hex[:8]}"
+
+        async with concurrent_db.factory() as session:
+            service = TaskService(session=session, settings=make_settings(), queue=RecordingQueue())
+            real_flush = session.flush
+            calls = {"n": 0}
+
+            async def flush_after_a_racer_commits(*args: Any, **kwargs: Any) -> None:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    async with concurrent_db.factory() as other:
+                        other.add(
+                            ResearchTask(
+                                session_id=owner,
+                                idempotency_key=key,
+                                question=QUESTION,
+                                constraints_json={},
+                                status=TaskStatus.QUEUED,
+                                search_mode=SearchMode.FIXTURE,
+                                llm_provider=LLMProvider.STUB,
+                                max_tokens_budget=1000,
+                                max_calls_budget=5,
+                            )
+                        )
+                        await other.commit()
+                await real_flush(*args, **kwargs)
+
+            async def never_finds_it(self: Any, session_id: str, idempotency_key: str) -> None:
+                return None
+
+            session.flush = flush_after_a_racer_commits  # type: ignore[method-assign]
+            original = module.TaskService._task_for_idempotency_key
+            # Only the recovery lookup must miss; the first one already did,
+            # because at that point the row genuinely did not exist.
+            module.TaskService._task_for_idempotency_key = never_finds_it  # type: ignore[method-assign]
+            try:
+                with pytest.raises(IntegrityError):
+                    await service.create(session_id=owner, question=QUESTION, idempotency_key=key)
+            finally:
+                module.TaskService._task_for_idempotency_key = original  # type: ignore[method-assign]
+                session.flush = real_flush  # type: ignore[method-assign]
+                await session.rollback()
+
+    async def test_an_unrelated_integrity_error_is_re_raised(
+        self, concurrent_db: ConcurrentDb
+    ) -> None:
+        """`create` must not swallow a conflict it does not own.
+
+        The exception is a real one, provoked by violating
+        ``uq_research_tasks_graph_thread_id`` against the database. Only its
+        delivery is forced: the session's flush raises it on the insert, which
+        is the moment `create` has to decide whether this is its race or
+        someone else's fault.
+        """
+        from app.services.task_service import TaskService
+
+        owner = concurrent_db.track(new_session_id())
+
+        async def duplicate_graph_thread_id(session: AsyncSession) -> None:
+            for _ in range(2):
+                session.add(
+                    ResearchTask(
+                        session_id=owner,
+                        question=QUESTION,
+                        constraints_json={},
+                        status=TaskStatus.QUEUED,
+                        search_mode=SearchMode.FIXTURE,
+                        llm_provider=LLMProvider.STUB,
+                        max_tokens_budget=1000,
+                        max_calls_budget=5,
+                        graph_thread_id="collides-too",
+                    )
+                )
+                await session.flush()
+
+        foreign = await self._integrity_error(concurrent_db.factory, duplicate_graph_thread_id)
+        key = f"idem-{uuid.uuid4().hex[:8]}"
+
+        async with concurrent_db.factory() as session:
+            service = TaskService(session=session, settings=make_settings(), queue=RecordingQueue())
+            real_flush = session.flush
+            calls = {"n": 0}
+
+            async def flush_raising_once(*args: Any, **kwargs: Any) -> None:
+                """Commit a row under the key, then fail with the foreign error.
+
+                Committing first is what makes this test discriminating. A
+                recoverable row now exists, so a recovery path that accepted any
+                IntegrityError would find it and return it as an idempotent hit
+                -- and this test would see no exception. The `winner is None`
+                guard cannot mask a mis-detection here; only the constraint
+                check can.
+                """
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    async with concurrent_db.factory() as other:
+                        other.add(
+                            ResearchTask(
+                                session_id=owner,
+                                idempotency_key=key,
+                                question=QUESTION,
+                                constraints_json={},
+                                status=TaskStatus.QUEUED,
+                                search_mode=SearchMode.FIXTURE,
+                                llm_provider=LLMProvider.STUB,
+                                max_tokens_budget=1000,
+                                max_calls_budget=5,
+                            )
+                        )
+                        await other.commit()
+                    raise foreign
+                await real_flush(*args, **kwargs)
+
+            session.flush = flush_raising_once  # type: ignore[method-assign]
+            with pytest.raises(IntegrityError) as caught:
+                await service.create(session_id=owner, question=QUESTION, idempotency_key=key)
+            assert caught.value is foreign, "the original error must propagate unchanged"
+            session.flush = real_flush  # type: ignore[method-assign]
+            await session.rollback()
+
+        # Exactly the one row the patched flush committed -- the re-raised
+        # attempt added nothing of its own.
+        async with concurrent_db.factory() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(ResearchTask)
+                .where(
+                    ResearchTask.session_id == owner,
+                    ResearchTask.idempotency_key == key,
+                )
+            )
+            assert count == 1
 
 
 class TestRedisOutage:

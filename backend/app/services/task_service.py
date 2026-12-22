@@ -14,6 +14,7 @@ from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, tuple_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.queue.base import TaskQueue
@@ -41,6 +42,38 @@ from app.services.admission import AdmissionService
 log = get_logger(__name__)
 
 MAX_PAGE_SIZE = 50
+
+#: PostgreSQL ``unique_violation``.
+_UNIQUE_VIOLATION = "23505"
+
+#: The constraint behind idempotency. Only a violation of *this* uniqueness may
+#: be recovered from: a ``uq_research_tasks_graph_thread_id`` collision is a
+#: real fault and must surface rather than be reported as an idempotent hit.
+_IDEMPOTENCY_CONSTRAINT = "uq_research_tasks_idempotency"
+
+
+def _is_idempotency_conflict(exc: IntegrityError) -> bool:
+    """True only for a unique violation of ``uq_research_tasks_idempotency``.
+
+    The constraint name is what makes this specific, and reaching it takes one
+    hop: SQLAlchemy's asyncpg dialect raises its own ``IntegrityError`` as
+    ``exc.orig``, which carries the SQLSTATE but no constraint name. The driver
+    exception underneath -- ``exc.orig.__cause__`` -- is the one with
+    ``constraint_name``. Both are checked so a dialect that surfaces the name
+    directly also works.
+
+    Anything whose constraint cannot be identified returns False and is
+    re-raised. Guessing from the message text would eventually mistake some
+    other conflict for an idempotent retry.
+    """
+    for candidate in (getattr(exc.orig, "__cause__", None), exc.orig):
+        name = getattr(candidate, "constraint_name", None)
+        if name is not None:
+            return bool(
+                name == _IDEMPOTENCY_CONSTRAINT
+                and getattr(candidate, "sqlstate", _UNIQUE_VIOLATION) == _UNIQUE_VIOLATION
+            )
+    return False
 
 
 def _encode_cursor(moment: datetime, task_id: uuid.UUID) -> str:
@@ -105,12 +138,7 @@ class TaskService:
         deployment is configured for live providers.
         """
         if idempotency_key:
-            existing = await self._session.scalar(
-                select(ResearchTask).where(
-                    ResearchTask.session_id == session_id,
-                    ResearchTask.idempotency_key == idempotency_key,
-                )
-            )
+            existing = await self._task_for_idempotency_key(session_id, idempotency_key)
             if existing is not None:
                 log.info(
                     "task_create_idempotent_hit",
@@ -133,10 +161,41 @@ class TaskService:
             max_tokens_budget=self._settings.llm_max_tokens_per_task,
             max_calls_budget=self._settings.llm_max_calls_per_task,
         )
+
+        # The lookup above cannot close the race on its own: concurrent retries
+        # of the same key all pass it before any of them commits, so they all
+        # arrive here and the database rejects the duplicates. That rejection is
+        # the authority -- recover from it rather than trying to out-read it.
+        #
+        # The insert runs inside a SAVEPOINT so the failure can be rolled back
+        # without losing the request's transaction, which still holds the
+        # advisory lock admission took and the recovery lookup below needs. The
+        # `add` belongs inside the savepoint too: a flush that fails on an
+        # instance added outside it leaves the Session in PendingRollbackError,
+        # and then no statement can run on it -- recovery lookup included.
+        try:
+            async with self._session.begin_nested():
+                self._session.add(task)
+                await self._session.flush()
+        except IntegrityError as exc:
+            if not (idempotency_key and _is_idempotency_conflict(exc)):
+                raise
+            winner = await self._task_for_idempotency_key(session_id, idempotency_key)
+            if winner is None:
+                # The constraint fired but the row is not there: not the race
+                # this handles, and not something to report as a success.
+                raise
+            log.info(
+                "task_create_idempotent_race",
+                task_id=str(winner.id),
+                idempotency_key=idempotency_key,
+            )
+            # Deliberately no record_task_started and no enqueue: this request
+            # started nothing. The request that won did both.
+            return winner
+
         # The checkpoint thread is the task itself, so a resume can always
         # find the right graph state without a second lookup table.
-        self._session.add(task)
-        await self._session.flush()
         task.graph_thread_id = str(task.id)
         await self._session.flush()
 
@@ -151,6 +210,21 @@ class TaskService:
             search_mode=decision.search_mode.value,
         )
         return task
+
+    async def _task_for_idempotency_key(
+        self, session_id: str, idempotency_key: str
+    ) -> ResearchTask | None:
+        """The task this session already created under this key, if any."""
+        # Annotated rather than returned straight through: Session.scalar is
+        # typed as returning Any, and mypy rejects passing that off as the
+        # declared return type.
+        found: ResearchTask | None = await self._session.scalar(
+            select(ResearchTask).where(
+                ResearchTask.session_id == session_id,
+                ResearchTask.idempotency_key == idempotency_key,
+            )
+        )
+        return found
 
     async def approve(
         self, *, task_id: uuid.UUID, session_id: str, feedback: str | None = None
