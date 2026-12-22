@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.adapters.ratelimit.base import RateLimitDecision
 from app.api.deps import (
@@ -32,7 +32,7 @@ from app.core.security import SESSION_COOKIE_NAME, new_session_id, sign_session_
 from app.db.models import ResearchTask
 from app.domain.enums import LLMProvider, SearchMode, TaskStatus
 from app.main import create_app
-from tests.conftest import make_settings
+from tests.conftest import ConcurrentDb, make_settings
 
 pytestmark = pytest.mark.integration
 
@@ -89,20 +89,47 @@ def stub_runtime() -> Any:
 
 
 async def build_client(
-    db_session: AsyncSession,
+    db_session: AsyncSession | None = None,
     *,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
     queue: Any = None,
     limiter: Any = None,
     session_id: str | None = None,
     **settings_overrides: Any,
 ) -> AsyncIterator[tuple[AsyncClient, Any]]:
+    """An app wired to a test database.
+
+    Pass ``db_session`` for the usual case: one rolled-back session shared by
+    every request, which keeps the test from leaking rows.
+
+    Pass ``session_factory`` instead when the test exercises *concurrency*. A
+    single ``AsyncSession`` cannot be used from several tasks at once, so
+    sharing one across concurrent requests raises ``InvalidRequestError`` rather
+    than testing anything. The factory mirrors production ``session_scope``:
+    a new session per request, on its own connection, committed at the end.
+    """
+    if (db_session is None) == (session_factory is None):
+        raise TypeError("pass exactly one of db_session or session_factory")
+
     settings = make_settings(session_secret=SESSION_SECRET, **settings_overrides)
     get_settings.cache_clear()
     app = create_app()
     queue = queue or RecordingQueue()
 
+    async def _session_per_request() -> AsyncIterator[AsyncSession]:
+        assert session_factory is not None
+        async with session_factory() as session:
+            try:
+                yield session
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
+
     app.dependency_overrides[get_settings] = lambda: settings
-    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_db] = (
+        (lambda: db_session) if db_session is not None else _session_per_request
+    )
     app.dependency_overrides[get_queue] = lambda: queue
     app.dependency_overrides[get_llm_runtime] = stub_runtime
     app.dependency_overrides[get_rate_limiter] = lambda: limiter or PermissiveLimiter()
@@ -247,8 +274,18 @@ class TestLimitsThroughHttp:
 
 
 class TestConcurrentSubmissions:
+    """Concurrency against the database, not against a shared session.
+
+    These use ``concurrent_db`` rather than ``db_session``. A single
+    ``AsyncSession`` cannot be driven from several tasks at once, so the
+    previous shared-session version raised ``InvalidRequestError`` on every
+    request -- which the "never exceeds the limit" assertion then satisfied with
+    zero admissions. Both tests now assert that work actually happened, so a
+    repeat of that failure cannot read as a pass.
+    """
+
     async def test_the_session_limit_holds_under_concurrency(
-        self, db_session: AsyncSession
+        self, concurrent_db: ConcurrentDb
     ) -> None:
         """Eight submissions at once against a limit of three.
 
@@ -256,27 +293,59 @@ class TestConcurrentSubmissions:
         together. This asserts the number admitted never exceeds the limit --
         the database, not the application, is the arbiter.
         """
-        owner = new_session_id()
+        owner = concurrent_db.track(new_session_id())
         async for client, _recorded in build_client(
-            db_session, session_id=owner, demo_max_tasks_per_session=3
+            session_factory=concurrent_db.factory,
+            session_id=owner,
+            demo_max_tasks_per_session=3,
         ):
             responses = await asyncio.gather(
                 *(client.post("/api/tasks", json={"question": QUESTION}) for _ in range(8)),
                 return_exceptions=True,
             )
 
-        accepted = [
-            r for r in responses if not isinstance(r, BaseException) and r.status_code == 202
-        ]
+        raised = [r for r in responses if isinstance(r, BaseException)]
+        assert not raised, f"requests raised instead of responding: {raised!r}"
+
+        accepted = [r for r in responses if r.status_code == 202]
         assert len(accepted) <= 3
+        # Without this the assertion above is satisfied by admitting nothing,
+        # which is how the shared-session breakage used to pass.
+        assert accepted, "no submission was admitted, so the limit proved nothing"
         assert len(_recorded.runs) == len(accepted)
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "Known application defect, fix not yet approved. TaskService.create "
+            "does check-then-insert: it SELECTs for (session_id, "
+            "idempotency_key) and INSERTs when nothing is found "
+            "(app/services/task_service.py:107-127). Concurrent retries all "
+            "pass the SELECT before any INSERT commits, so they all insert. "
+            "uq_research_tasks_idempotency correctly rejects the duplicates, "
+            "but IntegrityError is caught nowhere in app/, so the losing "
+            "requests raise instead of returning the task that won -- a 500 "
+            "behind uvicorn. The fix is to catch IntegrityError, roll back to a "
+            "savepoint and re-SELECT. strict=True so this fails the moment the "
+            "defect is fixed, forcing the marker to be removed."
+        ),
+    )
     async def test_an_idempotency_key_survives_concurrent_retries(
-        self, db_session: AsyncSession
+        self, concurrent_db: ConcurrentDb
     ) -> None:
-        # A dropped response retried several times must not create duplicates.
+        """A dropped response retried several times must not create duplicates.
+
+        Five genuinely concurrent inserts carry the same idempotency key. The
+        ``uq_research_tasks_idempotency`` unique constraint on
+        ``(session_id, idempotency_key)`` is what rejects the duplicates, and it
+        can only do so across independent connections -- which is the point of
+        running this on a session per request.
+        """
+        owner = concurrent_db.track(new_session_id())
         key = f"idem-{uuid.uuid4().hex[:8]}"
-        async for client, _ in build_client(db_session):
+        async for client, _ in build_client(
+            session_factory=concurrent_db.factory, session_id=owner
+        ):
             responses = await asyncio.gather(
                 *(
                     client.post(
@@ -289,12 +358,24 @@ class TestConcurrentSubmissions:
                 return_exceptions=True,
             )
 
-        ids = {
-            r.json()["id"]
-            for r in responses
-            if not isinstance(r, BaseException) and r.status_code == 202
-        }
+        raised = [r for r in responses if isinstance(r, BaseException)]
+        assert not raised, f"requests raised instead of responding: {raised!r}"
+
+        ids = {r.json()["id"] for r in responses if r.status_code == 202}
         assert len(ids) == 1
+
+        # And the row really is unique in the database, not merely in the
+        # responses the application chose to return.
+        async with concurrent_db.factory() as session:
+            rows = await session.execute(
+                select(func.count())
+                .select_from(ResearchTask)
+                .where(
+                    ResearchTask.session_id == owner,
+                    ResearchTask.idempotency_key == key,
+                )
+            )
+            assert rows.scalar_one() == 1
 
 
 class TestRedisOutage:

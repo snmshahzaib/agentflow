@@ -121,6 +121,85 @@ async def db_session(migrated_database: str) -> AsyncIterator[AsyncSession]:
         await engine.dispose()
 
 
+class ConcurrentDb:
+    """A real session factory plus the cleanup that committed rows require.
+
+    ``db_session`` binds one ``AsyncSession`` to a single connection inside a
+    transaction that is rolled back, which is why tests cannot leak rows. That
+    makes genuine concurrency impossible twice over: one ``AsyncSession`` cannot
+    be used from several tasks at once, and one DBAPI connection cannot run
+    concurrent statements even if it could.
+
+    Tests that assert on *database-level* concurrency -- a unique constraint
+    rejecting a duplicate, a limit enforced by the database rather than by
+    application bookkeeping -- therefore need a session per request, each on its
+    own connection, committing for real. Rollback isolation is traded for
+    explicit cleanup: register the session ids a test uses and the rows go on
+    teardown, children included, via ``ON DELETE CASCADE``.
+    """
+
+    def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
+        self.factory = factory
+        self._session_ids: set[str] = set()
+
+    def track(self, session_id: str) -> str:
+        """Register a session id whose rows must be deleted on teardown."""
+        self._session_ids.add(session_id)
+        return session_id
+
+    @property
+    def tracked(self) -> set[str]:
+        return set(self._session_ids)
+
+
+@pytest.fixture
+async def concurrent_db(migrated_database: str) -> AsyncIterator[ConcurrentDb]:
+    """Committed sessions for concurrency tests. See :class:`ConcurrentDb`."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import delete, insert, update
+
+    from app.db.models import DemoBudget, ResearchTask
+
+    engine = create_async_engine(migrated_database, poolclass=NullPool)
+    handle = ConcurrentDb(async_sessionmaker(engine, expire_on_commit=False))
+    today = datetime.now(UTC).date()
+
+    # Admission commits a demo_budget counter for the current day. Capture it so
+    # teardown restores the exact prior value instead of guessing a decrement.
+    async with handle.factory() as session:
+        before = await session.get(DemoBudget, today)
+        prior = (
+            None
+            if before is None
+            else {
+                "tasks_started": before.tasks_started,
+                "cost_usd_spent": before.cost_usd_spent,
+            }
+        )
+
+    try:
+        yield handle
+    finally:
+        try:
+            async with handle.factory() as session, session.begin():
+                if handle.tracked:
+                    await session.execute(
+                        delete(ResearchTask).where(ResearchTask.session_id.in_(handle.tracked))
+                    )
+                if prior is None:
+                    await session.execute(delete(DemoBudget).where(DemoBudget.day == today))
+                else:
+                    await session.execute(
+                        update(DemoBudget).where(DemoBudget.day == today).values(**prior)
+                    )
+                    # The row may have been deleted by something else since.
+                    if (await session.get(DemoBudget, today)) is None:
+                        await session.execute(insert(DemoBudget).values(day=today, **prior))
+        finally:
+            await engine.dispose()
+
+
 @pytest.fixture
 async def node_deps(migrated_database: str) -> AsyncIterator[NodeDeps]:
     """Real database, deterministic stub model, committed fixture corpus.
