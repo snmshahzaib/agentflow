@@ -17,10 +17,18 @@ Run it from the repository root:
 
 Checks that need a database are deliberately absent -- this must be runnable
 from a clean checkout with nothing started.
+
+The test-count checks each need a toolchain: pytest for the backend figure,
+pnpm and Playwright for the browser figure. No single CI job has both, so the
+counts are split with ``--skip-browser-counts`` and ``--only-browser-counts``
+and each job runs the one it can actually collect. **A count that cannot be
+collected is a failure, never a skip** -- it used to print a note and pass,
+which is how a stale browser figure sat in the README while CI stayed green.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -129,37 +137,18 @@ def _collected(command: list[str], cwd: Path, pattern: re.Pattern[str]) -> int |
     return int(match.group(1)) if match else None
 
 
-def check_test_counts() -> None:
-    """Counts quoted in the docs must match what the suites collect."""
-    global checks
-    # The offline suite, which is the figure the docs quote: live-provider
-    # tests are collected but skipped without credentials.
-    backend = _collected(
-        ["uv", "run", "pytest", "--collect-only", "-m", "not live and not live_search"],
-        ROOT / "backend",
-        # "419/439 tests collected (20 deselected)" when a marker filter
-        # applies; "439 tests collected" when none does.
-        re.compile(r"(\d+)(?:/\d+)? tests? collected"),
-    )
-    # Test projects only. The `screenshots` project is a capture tool that
-    # writes documentation images, not a test, and counting it would make
-    # every honest figure in the docs look wrong by one.
-    browser = _collected(
-        ["pnpm", "exec", "playwright", "test", "--list", "--project=chromium", "--project=firefox"],
-        ROOT / "frontend",
-        re.compile(r"Total:\s+(\d+)\s+tests?"),
-    )
+def _quoted_counts() -> dict[str, list[tuple[Path, int, int]]]:
+    """Every test-count figure quoted in the living documents.
 
+    Milestone reports are historical records: each states what was true at that
+    milestone, and a figure that has since moved on is not an error to correct.
+    Only the living documents are held to current reality.
+    """
     quoted: dict[str, list[tuple[Path, int, int]]] = {"backend": [], "browser": []}
     backend_claim = re.compile(r"\*\*(\d{3})\s+(?:passed|backend)|(\d{3})\s+backend tests")
     browser_claim = re.compile(r"(\d{2})\s+(?:browser|Playwright)")
 
-    # Milestone reports are historical records: each states what was true at
-    # that milestone, and a figure that has since moved on is not an error to
-    # correct. Only the living documents are held to current reality.
-    living = [doc for doc in DOCS if "milestones" not in doc.parts]
-
-    for doc in living:
+    for doc in (d for d in DOCS if "milestones" not in d.parts):
         text = doc.read_text(encoding="utf-8")
         for line_no, line in enumerate(text.splitlines(), start=1):
             for match in backend_claim.finditer(line):
@@ -167,25 +156,137 @@ def check_test_counts() -> None:
                 quoted["backend"].append((doc, line_no, value))
             for match in browser_claim.finditer(line):
                 quoted["browser"].append((doc, line_no, int(match.group(1))))
+    return quoted
 
-    for kind, actual in (("backend", backend), ("browser", browser)):
-        if actual is None:
-            print(f"  (skipped {kind} count check: suite could not be collected)")
-            continue
-        for doc, line_no, value in quoted[kind]:
-            checks += 1
-            if value != actual:
-                fail(
-                    f"{doc.relative_to(ROOT)}:{line_no} claims {value} {kind} tests, "
-                    f"but {actual} are collected"
-                )
+
+def _compare(kind: str, actual: int, claims: list[tuple[Path, int, int]]) -> None:
+    global checks
+    for doc, line_no, value in claims:
+        checks += 1
+        if value != actual:
+            fail(
+                f"{doc.relative_to(ROOT)}:{line_no} claims {value} {kind} tests, "
+                f"but {actual} are collected"
+            )
+
+
+def check_backend_count() -> None:
+    """The backend figure quoted in the docs must match what pytest collects."""
+    # The offline suite, which is the figure the docs quote: live-provider
+    # tests are collected but skipped without credentials.
+    actual = _collected(
+        ["uv", "run", "pytest", "--collect-only", "-m", "not live and not live_search"],
+        ROOT / "backend",
+        # "419/439 tests collected (20 deselected)" when a marker filter
+        # applies; "439 tests collected" when none does.
+        re.compile(r"(\d+)(?:/\d+)? tests? collected"),
+    )
+    if actual is None:
+        fail(
+            "could not collect the backend suite, so the backend test counts in "
+            "the docs went unverified. Run this with the backend environment: "
+            "cd backend && uv run python ../scripts/audit-docs.py"
+        )
+        return
+    print(f"  backend suite: {actual} tests collected")
+    _compare("backend", actual, _quoted_counts()["backend"])
+
+
+def check_browser_count() -> None:
+    """The browser figure quoted in the docs must match what Playwright collects.
+
+    Per project as well as combined, because the combined total is the only
+    figure the docs quote and a reader cannot tell from it whether the Firefox
+    journey is still there. Printing all three makes the CI log show the
+    arithmetic rather than a bare number.
+    """
+    total_pattern = re.compile(r"Total:\s+(\d+)\s+tests?")
+    # Test projects only. The `screenshots` project is a capture tool that
+    # writes documentation images, not a test, and counting it would make
+    # every honest figure in the docs look wrong by one.
+    projects = ("chromium", "firefox")
+    per_project: dict[str, int | None] = {
+        project: _collected(
+            ["pnpm", "exec", "playwright", "test", "--list", f"--project={project}"],
+            ROOT / "frontend",
+            total_pattern,
+        )
+        for project in projects
+    }
+    actual = _collected(
+        [
+            "pnpm",
+            "exec",
+            "playwright",
+            "test",
+            "--list",
+            *(f"--project={project}" for project in projects),
+        ],
+        ROOT / "frontend",
+        total_pattern,
+    )
+
+    missing = [name for name, count in per_project.items() if count is None]
+    if actual is None or missing:
+        fail(
+            "could not collect the browser suite "
+            f"({', '.join(missing) or 'combined'} unavailable), so the browser "
+            "test counts in the docs went unverified. This needs Node and the "
+            "frontend dependencies: cd frontend && pnpm install --frozen-lockfile"
+        )
+        return
+
+    counted = {name: count for name, count in per_project.items() if count is not None}
+    print(
+        "  browser suite: "
+        + " + ".join(f"{name} {count}" for name, count in counted.items())
+        + f" = {actual} tests collected"
+    )
+    # The parts must add up to the whole. If they ever disagree, one of the
+    # three invocations is selecting something the others are not, and the
+    # combined figure can no longer be trusted as the docs' reference.
+    if sum(counted.values()) != actual:
+        fail(
+            f"the per-project browser counts {counted} do not sum to the "
+            f"combined total of {actual}"
+        )
+        return
+    _compare("browser", actual, _quoted_counts()["browser"])
 
 
 def main() -> int:
-    check_links()
-    check_referenced_scripts()
-    check_env_example()
-    check_test_counts()
+    parser = argparse.ArgumentParser(description=__doc__)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--skip-browser-counts",
+        action="store_true",
+        help="run every check except the browser test count, which needs Node "
+        "and the frontend dependencies. For the backend CI job.",
+    )
+    scope.add_argument(
+        "--only-browser-counts",
+        action="store_true",
+        help="run only the browser test count. For the frontend CI job, which "
+        "has Node but no backend environment.",
+    )
+    args = parser.parse_args()
+
+    # Named so the two CI jobs cannot be read as one having lost claims: the
+    # backend job's total plus the frontend job's total is the whole audit.
+    scope, note = "documentation claims", ""
+    if args.only_browser_counts:
+        scope = "browser-count claims"
+        check_browser_count()
+    else:
+        check_links()
+        check_referenced_scripts()
+        check_env_example()
+        check_backend_count()
+        if args.skip_browser_counts:
+            note = " (browser count delegated to the frontend job)"
+            print("  browser count: delegated to the frontend CI job")
+        else:
+            check_browser_count()
 
     if failures:
         print(f"\n{len(failures)} documentation claim(s) do not match the implementation:\n")
@@ -193,7 +294,7 @@ def main() -> int:
             print(f"  {failure}")
         return 1
 
-    print(f"  {checks} documentation claims check out")
+    print(f"  {checks} {scope} check out{note}")
     return 0
 
 

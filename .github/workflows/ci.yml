@@ -114,7 +114,12 @@ jobs:
         # Broken links, missing scripts, undocumented settings, stale test
         # counts. Needs no services, but does need the backend environment:
         # auditing .env.example means importing Settings.
-        run: uv run python ../scripts/audit-docs.py
+        #
+        # The browser test count is delegated to the frontend job: collecting
+        # the Playwright suite needs Node, which this job does not install, and
+        # the check used to print a skip note and pass here -- so a stale
+        # browser figure in the README survived a green CI run.
+        run: uv run python ../scripts/audit-docs.py --skip-browser-counts
 
   frontend:
     name: Frontend (lint, types, tests, build)
@@ -155,6 +160,13 @@ jobs:
         # A broken Mermaid block does not fail any build -- it renders as an
         # error box on GitHub. One had been broken since M1.
         run: pnpm check:diagrams
+
+      - name: Documentation audit (browser test count)
+        # Here rather than in the backend job because this is the only job that
+        # can collect the Playwright suite. `--only-browser-counts` needs no
+        # backend environment, so the runner's python3 is enough, and a suite
+        # that cannot be collected now fails instead of being skipped.
+        run: python3 ../scripts/audit-docs.py --only-browser-counts
 
   e2e:
     name: Browser end-to-end (real stack, offline profile)
