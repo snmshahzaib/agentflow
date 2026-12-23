@@ -1,19 +1,36 @@
 # Testing
 
-Every number on this page came from a run on 2026-11-18. Nothing here is
-projected or aspirational; where coverage is missing, it says so.
+Nothing here is projected or aspirational; where coverage is missing, it says
+so. But read the figures as **measurements with dates**, not as a live
+dashboard: most of the table below was measured on 2026-11-18 and has not been
+re-measured since. Rows marked **†** were re-measured on 2026-12-23.
 
-`scripts/audit-docs.py` checks the counts on this page against what the suites
-actually collect, so a stale figure fails CI rather than sitting here looking
-authoritative.
+**What CI actually enforces on this page**, via `scripts/audit-docs.py`:
+
+- the **34 Playwright specs** figure, against what `playwright test --list`
+  collects — this is a real gate, and it failed CI into being when the README
+  said 33;
+- that every `scripts/…` path named here exists and, for shell scripts, is
+  executable;
+- that the relative link resolves.
+
+**What it does not enforce: the bare counts in the table below.** The audit's
+backend-claim pattern looks for digits followed by `passed` or `backend`, and a
+table cell holding only `456` matches nothing. Those cells are maintained by
+hand, and were found stale once — the total read 452 against 456 collected.
+
+The footnote under the table is phrased **`456 passed`** deliberately, because
+that *is* matched: the backend total is now checked against what pytest
+collects, and a drift fails CI. Written as a bare number it would not be. If
+you change a count here, write it in that form or it is not protected.
 
 ## Commands
 
 ```bash
 cd backend
-uv run pytest                        # all 452 offline tests (20 live ones skip)
+uv run pytest                        # all 456 offline tests (20 live ones skip)
 uv run pytest -m "not integration"   # 282 tests, no Postgres or Redis needed
-uv run pytest -m integration         # 170 tests, needs Postgres + Redis
+uv run pytest -m integration         # 174 tests, needs Postgres + Redis
 uv run pytest --cov=app --cov-report=term
 uv run pytest tests/test_llm_registry.py::TestStubRuntime -q   # one class
 ```
@@ -51,13 +68,13 @@ scripts/smoke-test.sh                # end-to-end against a running stack
 scripts/restart-recovery-test.sh     # worker restart recovery, real Docker
 ```
 
-## Results (measured 2026-11-18)
+## Results (measured 2026-11-18; † re-measured 2026-12-23)
 
 | Suite | Count | Result |
 |---|---|---|
-| Backend unit (`-m "not integration"`) | 282 | pass in 7.7 s |
-| Backend integration (Postgres + Redis) | 170 | pass in 233 s |
-| **Backend total (offline)** | **452** | **pass** (20 live tests skipped) |
+| Backend unit (`-m "not integration"`) † | 282 | pass (8 skipped) |
+| Backend integration (Postgres + Redis) † | 174 | pass (12 skipped) |
+| **Backend total (offline)** † | **456** | **pass** (20 live tests skipped) |
 | Live models (`-m live`, free profile) | 10 | **all pass**, $0.00 spend |
 | Live search (`-m "live_search and not live_models"`) | 9 | **all pass** |
 | Live full lifecycle (`-m live_models`) | 1 | **pass** — 8 model calls, 8 searches |
@@ -75,7 +92,38 @@ scripts/restart-recovery-test.sh     # worker restart recovery, real Docker
 | `scripts/restart-recovery-test.sh` | — | passes against Docker |
 | `scripts/e2e-test.sh` | 33 | passes against Docker |
 
-Backend line coverage: **90%** (2,699 statements, 257 uncovered).
+Backend line coverage: **90%** (2,699 statements, 257 uncovered), as of
+2026-11-18. The 2026-12-23 run reports **91%** (2,843 statements, 253
+uncovered); the statement count moved with the idempotency work (ADR-021).
+
+**†** The three backend rows were re-measured on 2026-12-23 at commit `8fc8c7f`:
+`-m "not integration"` gives 282 passed and 8 skipped, `-m integration` gives
+174 passed and 12 skipped, and the full suite gives **456 passed, 20 skipped** —
+the same figure CI run `51417704929` reports. The integration count rose from
+170 with the four tests added for the idempotency race.
+
+**Every other row above is the 2026-11-18 measurement and has not been
+re-checked.** Two of them have since been superseded, and the figures below are
+recorded separately rather than written back into a dated snapshot:
+
+- **`pip-audit` — the 2026-11-18 row said "no known vulnerabilities", and that
+  was true then.** It is not the current status. A dependency investigation on
+  2026-12-23 found **four unique unresolved advisories against `orjson 3.13.0`**
+  — PYSEC-2026-4403, 4404, 4405 and 4406 — and **no patched release was
+  available**: 3.13.0 was the newest version published, and every one of the
+  four recorded no fixed version. One of them, PYSEC-2026-4406, has a fix commit
+  upstream but no release containing it. orjson is not a declared dependency; it
+  arrives through `langgraph-sdk`, `langgraph-checkpoint-postgres` and
+  `langsmith`, whose constraints are open-ended lower bounds, so the dependency
+  graph is not what blocks an upgrade — the absence of a release is. The
+  advisory job in CI is red for this reason and is `continue-on-error` by
+  design. Nothing was pinned, suppressed or ignored. `pip-audit` prints eight
+  rows for the four advisories, which is a duplication in its own output and
+  not eight distinct findings.
+- **mypy — 70 source files, not 69, measured 2026-12-23** at commit `8fc8c7f`.
+  `uv run mypy app` reports "no issues found in 70 source files", and both the
+  tracked and on-disk counts of `app/**/*.py` agree at 70. The row above keeps
+  the 69 it measured on 2026-11-18.
 
 An earlier commit message (`c09ac85`) claimed "386 tests (273 unit, 113
 integration)". That was wrong; the figures above are measured.

@@ -491,3 +491,71 @@ task list is.
 **Consequence.** Deep links, reload and the Back button all work, and are
 tested. An invalid `view` parameter falls back to the report rather than
 rendering nothing, because a URL is something people edit by hand.
+
+---
+
+## ADR-021 — A duplicate idempotency key is resolved by the database, inside a savepoint
+
+**Status:** accepted (2026-12-23)
+
+**Decision.** `TaskService.create` still looks up `(session_id,
+idempotency_key)` before inserting, but the lookup is no longer trusted to
+settle the question. The insert runs inside a `SAVEPOINT`; if
+`uq_research_tasks_idempotency` rejects it, the savepoint is rolled back, the
+row that won is fetched, and that task is returned. Recovery is conditional on
+the violated constraint being **exactly** that one. Any other `IntegrityError`
+is re-raised unchanged, and so is a conflict whose constraint cannot be
+identified.
+
+**Why.** The lookup cannot close the race on its own. Concurrent retries of the
+same key all pass it before any of them commits, so they all reach the insert
+and PostgreSQL rejects the duplicates. Before this, nothing caught that
+rejection: the losing requests raised, and a client that retried a dropped
+response got a 500 instead of the task it had already created — while
+`docs/api.md` promised the opposite.
+
+Two alternatives were weighed:
+
+- **Widen the existing advisory lock.** `AdmissionService._serialise` already
+  takes `pg_advisory_xact_lock` to serialise admission, and extending it to
+  cover the idempotency lookup would prevent the race outright. Rejected
+  because it serialises *every* submission on one lock to protect a case that
+  is rare, and because it puts correctness in the span of a lock rather than in
+  a constraint the database enforces whatever the application does.
+- **`INSERT … ON CONFLICT DO NOTHING` followed by a re-select.** Equivalent in
+  effect, but the row is built through the ORM and `graph_thread_id` is
+  assigned from the primary key *after* the insert, so this path would have had
+  to bypass or duplicate that.
+
+Recovering only on the named constraint is the part that matters. The table
+carries a second unique constraint, `uq_research_tasks_graph_thread_id`, and a
+handler that accepted any `IntegrityError` would report someone else's conflict
+as a successful idempotent retry — worse than the 500 it replaced, because the
+caller is told a task exists while the real fault goes unreported.
+
+**Consequence.** Two implementation details are load-bearing and were
+established by measurement, not assumption:
+
+- **`add` happens inside the savepoint.** With the instance added outside it, a
+  failed flush leaves the `Session` in `PendingRollbackError` and no statement
+  can run on it afterwards — the recovery lookup included. Both placements were
+  tried; only the inner one leaves the session usable.
+- **The constraint name is not on `exc.orig`.** SQLAlchemy's asyncpg dialect
+  raises its own `IntegrityError` there, carrying the SQLSTATE but no name; the
+  driver exception beneath it, `exc.orig.__cause__`, is the one with
+  `constraint_name`. The message text is never parsed.
+
+The recovering request deliberately does not call `record_task_started` and
+does not enqueue: it started nothing, and the request that won did both.
+
+**Evidence.** `tests/test_abuse.py::TestConcurrentSubmissions` and
+`::TestIdempotencyRecovery`. The five-way concurrent test asserts that all five
+responses are 202 and carry one task id, and that exactly one row exists.
+Coverage showed that test does not reliably reach the recovery branch — the
+requests are rarely simultaneous enough at the lookup — so three further tests
+stage the race in the window between lookup and insert: the winner is recovered
+and nothing is queued; a foreign `IntegrityError` propagates even when a
+recoverable row exists; and a conflict with no recoverable row is re-raised. A
+fourth checks the discriminator against real exceptions PostgreSQL produced for
+four different failures. Both discrimination tests were negative-controlled:
+with the discriminator forced to accept everything, both fail.

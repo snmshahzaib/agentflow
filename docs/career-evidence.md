@@ -11,7 +11,12 @@ professional employment experience, commercial deployment or business impact.
 That distinction is not a disclaimer to be skimmed — it is what makes the rest
 credible.
 
-**Verified 2026-12-20** against commit `5ee29d1` (= `origin/main` = HEAD).
+**Originally verified 2026-12-20** against commit `5ee29d1`, which was
+`origin/main` at the time. **Refreshed 2026-12-23** against commit `8fc8c7f`
+(= `origin/main`), CI run `51417704929`. Statements carrying the earlier date
+record what was checked then and are left as written; §7 and §8 carry the
+work done since.
+
 Markers: ✅ executed or inspected directly · 🟡 real but narrower than it
 sounds · ⚠️ not demonstrated.
 
@@ -58,7 +63,7 @@ actually made:
 | **Pinned model slugs, not provider aliases** — a provider-side rename must not silently change which model ran | ADR-005 | ✅ |
 | **Dependency injection at the composition root** — `app.graph.builder` binds `NodeDeps`, so nodes stay orchestrator-agnostic | `backend/app/graph/deps.py`, `binding.py` | ✅ |
 | **Report body treated as hostile input** — `react-markdown` without `rehype-raw`, a `http`/`https`/`mailto` URL allowlist, `rel="noopener noreferrer"`, no `dangerouslySetInnerHTML` anywhere | ADR-019; `frontend/src/lib/urls.ts`; pinned by 15 component tests and 4 browser tests | ✅ |
-| **20 architecture decision records**, each naming the rejected alternative | `docs/decisions.md`, ADR-001 … ADR-020 — count verified | ✅ |
+| **21 architecture decision records**, each naming the rejected alternative | `docs/decisions.md`, ADR-001 … ADR-021 — count verified | ✅ |
 
 ---
 
@@ -160,8 +165,10 @@ ruff check / ruff format --check / mypy app (70 files) / lint-imports (4 contrac
 ```
 
 🟡 **The 182 deselected tests are the integration suite** (PostgreSQL + Redis).
-They were **not run in this session**; CI run `47636704817` on this exact
-commit covers them and is green. That is corroboration, not a substitute.
+They were **not run in the 2026-12-20 session**; CI run `47636704817`, on the
+commit that session verified, covers them and is green. That is corroboration,
+not a substitute. The full suite — integration included — has since run in CI
+run `51417704929` on `8fc8c7f`: **456 passed, 20 skipped**.
 
 🟡 **The browser suite was enumerated, not executed**, in this session. Same
 CI run covers its execution against a real stack.
@@ -176,13 +183,62 @@ prove the check can fail, rather than only that it can pass.
 `cost_usd_reported: 0.0`, 101 sources (35 live web, 66 fixture), 133 claims of
 which **5 unsupported**. Free-tier models only.
 
+✅ **A test that passed because it was broken, found and corrected.**
+`TestConcurrentSubmissions` drove five and eight concurrent requests through a
+single `AsyncSession`, which cannot be used from several tasks at once, so every
+request raised `InvalidRequestError` and nothing under test ran. One of the two
+tests then *passed on that failure*: "the number admitted never exceeds the
+limit" is satisfied by admitting nothing. Corrected in `e69a85d` — a session per
+request, mirroring the production dependency — and both tests now assert that
+work actually happened, so a repeat cannot read as success. Rollback isolation
+was traded for explicit cleanup, since real concurrency needs real connections
+and real commits.
+
+✅ **The production defect that correction exposed.** With genuine concurrency,
+concurrent retries of one idempotency key all passed the pre-insert lookup; the
+`uq_research_tasks_idempotency` constraint rejected the duplicates, and nothing
+caught the rejection, so the losing requests raised instead of returning the
+task that won. Fixed in `6068f38` (**ADR-021**): the insert runs inside a
+savepoint and recovery is conditional on the violated constraint being exactly
+that one, so a different unique violation still surfaces.
+
+Two details were established by measurement rather than assumption — `add` must
+happen *inside* the savepoint, or a failed flush leaves the session in
+`PendingRollbackError`; and the constraint name lives on `exc.orig.__cause__`,
+not `exc.orig`. Coverage then showed the five-way test does not reliably reach
+the recovery branch, so three further tests stage the race in the window between
+lookup and insert, and two of them were negative-controlled by forcing the
+discriminator to accept everything.
+
+✅ **A documentation assertion that silently skipped, made real.** The browser
+test-count check ran in a CI job with no Node, so collection failed, the check
+printed "skipped" and the job passed — which is how the README claimed 33
+Playwright specs against 34 collected through a green run. `8fc8c7f` moved it to
+the job that can collect the suite and made failure to collect a hard error. CI
+now prints `chromium 33 + firefox 1 = 34 tests collected`.
+
 ---
 
 ## 8. CI/CD and dependency security
 
-✅ **Five CI jobs**, all green on HEAD (`47636704817`): Backend (lint, types,
-boundaries, tests) · Frontend (lint, types, tests, build) · Browser end-to-end
-against a real stack, offline profile · Secret scan · Dependency audit.
+✅ **Five CI jobs** on HEAD `8fc8c7f` (run `51417704929`): Backend (lint,
+types, boundaries, tests) · Frontend (lint, types, tests, build) · Browser
+end-to-end against a real stack, offline profile · Secret scan · Dependency
+audit. **The four blocking jobs pass**; backend reports **456 passed, 20
+skipped** and browser end-to-end **34 passed**.
+
+⚠️ **The dependency audit fails, and is `continue-on-error` by design** —
+"a newly published advisory should surface here without blocking unrelated
+work. Findings are triaged, not ignored." It reports four advisories against
+`orjson 3.13.0` (PYSEC-2026-4403/4404/4405/4406). **No patched release
+exists**: 3.13.0 is the newest version published, and every advisory records
+no fixed version. orjson arrives transitively via `langgraph-sdk`,
+`langgraph-checkpoint-postgres` and `langsmith`. Measured reachability: the
+library is imported — FastAPI loads it so `ORJSONResponse` can exist — but
+instrumenting `orjson.dumps`/`loads` across the whole backend suite recorded
+**zero calls**, with a negative control confirming the probe detects real
+ones. The application uses stdlib `JSONResponse`, and the checkpointer
+serialises through `ormsgpack`, not orjson.
 
 ✅ **Secrets never committed.** Only `*.example` files are tracked; gitleaks
 runs pre-commit and in CI; hooks are never bypassed.
@@ -206,8 +262,14 @@ cannot detect this; `git log HEAD..origin/main` can.**
 
 ## 9. Documentation and engineering decisions
 
-✅ 22 documents under `docs/`, **20 ADRs**, **14 files** under
-`docs/milestones/` including the M8 completion report.
+✅ **26 Markdown documents under `docs/`** (counted recursively on
+2026-12-23), **21 ADRs**, and **16 files** under `docs/milestones/` —
+including the M8 completion report, its dated follow-up pointer, and the
+acceptance reconciliation.
+
+An earlier revision of this line said "22 documents". That was the same
+count taken at commit `5ee29d1`, before this document and the M8 report were
+added; the basis is unchanged and only the total has moved.
 
 ✅ **Historical reports are preserved, not rewritten.**
 `docs/milestones/m6-report.md` still records five open deployment gates with

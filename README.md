@@ -17,7 +17,7 @@ check every claim against the sources actually retrieved, and draft a report. Th
 | **What it is** | A multi-agent research workflow with a durable human approval gate and citation-bound claims |
 | **Stack** | Python · FastAPI · LangGraph · arq workers · PostgreSQL · Redis · React + TypeScript · Docker Compose |
 | **Engineering highlights** | Restart-safe interrupt/resume, idempotent background jobs, provider-agnostic LLM gateway, spend and rate limits, prompt-injection containment |
-| **Evidence** | Unit, integration and 34 Playwright end-to-end specs (33 in Chromium, plus the full research journey in Firefox); a reproducible grounding evaluation; 20 architecture decision records |
+| **Evidence** | Unit, integration and 34 Playwright end-to-end specs (33 in Chromium, plus the full research journey in Firefox); a reproducible grounding evaluation; 21 architecture decision records |
 | **Try it** | `docker compose up --build`, then open http://localhost:8080 ([Quick start](#quick-start)) |
 
 ![A 30-second walkthrough: submit a question, watch the five stages run, inspect claims, sources and the workflow, request a revision, then approve and unlock export](docs/demo/agentflow-demo.gif)
@@ -258,9 +258,9 @@ Everything below is a measured result from a real run, not an estimate.
 | Suite | Count | Notes |
 |---|---|---|
 | Backend unit | 282 | no database needed |
-| Backend integration | 170 | real Postgres and Redis |
-| **Backend total** | **452** | includes admission, abuse and concurrency suites |
-| Live abuse run | 21 checks | against the real stack, including a genuine Redis outage |
+| Backend integration | 174 | real Postgres and Redis |
+| **Backend total** | **456 passed**, 20 skipped | includes admission, abuse and concurrency suites |
+| Live abuse run | 21 checks passed, 0 failed | against the real stack, including a genuine Redis outage. Recorded at M7A and re-confirmed at M7B ([m7a-report.md](docs/milestones/m7a-report.md), [m7b-publication-readiness.md](docs/milestones/m7b-publication-readiness.md)); **not re-run since** |
 | Frontend components | 58 | Vitest + Testing Library |
 | Browser end-to-end | 34 | Playwright against the **real stack**; Chromium, plus the critical journey on Firefox |
 | Accessibility | — | axe-core: **zero** WCAG 2.1 A/AA violations across five views |
@@ -414,7 +414,7 @@ verified, what was not, and what went wrong.
 | [`docs/testing.md`](docs/testing.md) | Every suite, what it asserts, and the gaps |
 | [`docs/evaluation.md`](docs/evaluation.md) | The grounding harness and how to run it |
 | [`docs/deployment.md`](docs/deployment.md) | Hosting architecture, secret handling, health checks, rollback |
-| [`docs/decisions.md`](docs/decisions.md) | 20 architecture decision records |
+| [`docs/decisions.md`](docs/decisions.md) | 21 architecture decision records |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to run the checks, and the house rules |
 | [`SECURITY.md`](SECURITY.md) | What the design guarantees, and how to report an issue |
 | [`docs/milestones/m6-report.md`](docs/milestones/m6-report.md) | What M6 verified, and what it found wrong |
