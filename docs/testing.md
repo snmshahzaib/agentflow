@@ -16,10 +16,10 @@ re-measured since. Rows marked **†** were re-measured on 2026-12-23.
 
 **What it does not enforce: the bare counts in the table below.** The audit's
 backend-claim pattern looks for digits followed by `passed` or `backend`, and a
-table cell holding only `456` matches nothing. Those cells are maintained by
+table cell holding only `459` matches nothing. Those cells are maintained by
 hand, and were found stale once — the total read 452 against 456 collected.
 
-The footnote under the table is phrased **`456 passed`** deliberately, because
+The footnote under the table is phrased **`459 passed`** deliberately, because
 that *is* matched: the backend total is now checked against what pytest
 collects, and a drift fails CI. Written as a bare number it would not be. If
 you change a count here, write it in that form or it is not protected.
@@ -28,8 +28,8 @@ you change a count here, write it in that form or it is not protected.
 
 ```bash
 cd backend
-uv run pytest                        # all 456 offline tests (20 live ones skip)
-uv run pytest -m "not integration"   # 282 tests, no Postgres or Redis needed
+uv run pytest                        # all 459 offline tests (20 live ones skip)
+uv run pytest -m "not integration"   # 285 tests, no Postgres or Redis needed
 uv run pytest -m integration         # 174 tests, needs Postgres + Redis
 uv run pytest --cov=app --cov-report=term
 uv run pytest tests/test_llm_registry.py::TestStubRuntime -q   # one class
@@ -72,9 +72,9 @@ scripts/restart-recovery-test.sh     # worker restart recovery, real Docker
 
 | Suite | Count | Result |
 |---|---|---|
-| Backend unit (`-m "not integration"`) † | 282 | pass (8 skipped) |
+| Backend unit (`-m "not integration"`) † | 285 | pass (8 skipped) |
 | Backend integration (Postgres + Redis) † | 174 | pass (12 skipped) |
-| **Backend total (offline)** † | **456** | **pass** (20 live tests skipped) |
+| **Backend total (offline)** † | **459** | **pass** (20 live tests skipped) |
 | Live models (`-m live`, free profile) | 10 | **all pass**, $0.00 spend |
 | Live search (`-m "live_search and not live_models"`) | 9 | **all pass** |
 | Live full lifecycle (`-m live_models`) | 1 | **pass** — 8 model calls, 8 searches |
@@ -97,10 +97,11 @@ Backend line coverage: **90%** (2,699 statements, 257 uncovered), as of
 uncovered); the statement count moved with the idempotency work (ADR-021).
 
 **†** The three backend rows were re-measured on 2026-12-23 at commit `8fc8c7f`:
-`-m "not integration"` gives 282 passed and 8 skipped, `-m integration` gives
-174 passed and 12 skipped, and the full suite gives **456 passed, 20 skipped** —
-the same figure CI run `51417704929` reports. The integration count rose from
-170 with the four tests added for the idempotency race.
+`-m "not integration"` gives 285 passed and 8 skipped, `-m integration` gives
+174 passed and 12 skipped, and the full suite gives **459 passed, 20 skipped**.
+The integration count rose from 170 with the four tests added for the
+idempotency race, and the unit count from 282 with the three added for the
+production port isolation.
 
 **Every other row above is the 2026-11-18 measurement and has not been
 re-checked.** Two of them have since been superseded, and the figures below are

@@ -153,8 +153,9 @@ present. **Nobody has driven the application with VoiceOver or NVDA.**
 
 ## 7. Testing and quality assurance
 
-✅ **24 backend test modules**, organised by concern — adapters, admission,
-graph, injection, recovery, retention, worker locks, workflow, evaluation.
+✅ **25 backend test files**, organised by concern — adapters, admission,
+graph, injection, recovery, retention, worker locks, workflow, evaluation, and
+the production deployment configuration.
 
 ✅ **Executed in this session, twice, with identical results:**
 
@@ -168,7 +169,8 @@ ruff check / ruff format --check / mypy app (70 files) / lint-imports (4 contrac
 They were **not run in the 2026-12-20 session**; CI run `47636704817`, on the
 commit that session verified, covers them and is green. That is corroboration,
 not a substitute. The full suite — integration included — has since run in CI
-run `51417704929` on `8fc8c7f`: **456 passed, 20 skipped**.
+run `51417704929` on `8fc8c7f`, which reported 456 passed and 20 skipped. The
+suite has since grown and now stands at **459 passed, 20 skipped**.
 
 🟡 **The browser suite was enumerated, not executed**, in this session. Same
 CI run covers its execution against a real stack.
@@ -224,8 +226,9 @@ now prints `chromium 33 + firefox 1 = 34 tests collected`.
 ✅ **Five CI jobs** on HEAD `8fc8c7f` (run `51417704929`): Backend (lint,
 types, boundaries, tests) · Frontend (lint, types, tests, build) · Browser
 end-to-end against a real stack, offline profile · Secret scan · Dependency
-audit. **The four blocking jobs pass**; backend reports **456 passed, 20
-skipped** and browser end-to-end **34 passed**.
+audit. **The four blocking jobs pass**; on `8fc8c7f` backend reported 456
+passed and 20 skipped and browser end-to-end 34 passed. The backend suite now
+stands at **459 passed, 20 skipped**.
 
 ⚠️ **The dependency audit fails, and is `continue-on-error` by design** —
 "a newly published advisory should surface here without blocking unrelated

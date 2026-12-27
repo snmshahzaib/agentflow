@@ -257,9 +257,9 @@ Everything below is a measured result from a real run, not an estimate.
 
 | Suite | Count | Notes |
 |---|---|---|
-| Backend unit | 282 | no database needed |
+| Backend unit | 285 | no database needed |
 | Backend integration | 174 | real Postgres and Redis |
-| **Backend total** | **456 passed**, 20 skipped | includes admission, abuse and concurrency suites |
+| **Backend total** | **459 passed**, 20 skipped | includes admission, abuse and concurrency suites |
 | Live abuse run | 21 checks passed, 0 failed | against the real stack, including a genuine Redis outage. Recorded at M7A and re-confirmed at M7B ([m7a-report.md](docs/milestones/m7a-report.md), [m7b-publication-readiness.md](docs/milestones/m7b-publication-readiness.md)); **not re-run since** |
 | Frontend components | 58 | Vitest + Testing Library |
 | Browser end-to-end | 34 | Playwright against the **real stack**; Chromium, plus the critical journey on Firefox |
