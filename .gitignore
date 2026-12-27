@@ -136,3 +136,6 @@ desktop.ini
 # Bundle analysis output (ANALYSE=1 pnpm build)
 frontend/bundle-report.json
 frontend/bundle-report.html
+
+# pnpm audit output, written by the Frontend CI job and by local replays
+frontend/audit.json

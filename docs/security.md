@@ -219,14 +219,47 @@ for not sending the material at all.
 
 ## Dependency advisories
 
-Dependency audits run in CI (`pip-audit --strict` and `pnpm audit`). Findings
-are fixed, not suppressed. Exceptions are only ever for advisories with **no
-published fix**, each listed here with its reasoning, and CI fails on anything
-not on the list so a new advisory surfaces rather than hiding behind a
-permanently red job.
+Findings are fixed, not suppressed. The **JavaScript** audit (`pnpm audit`)
+runs in CI inside the Frontend job and is **blocking**: `KNOWN_UNFIXABLE` in
+that step is empty, so any advisory at all fails the build.
 
-**There are currently no accepted exceptions.** `KNOWN_UNFIXABLE` in the CI
-audit step is empty, so any advisory at all fails the job.
+The **Python** audit (`pip-audit --strict`) is **not run in CI**, and is run
+manually instead:
+
+```bash
+cd backend && uv run pip-audit --strict
+```
+
+It was removed on 2026-12-27 because it had become permanently red on a finding
+with no available fix, and a check that always fails stops being read. Removing
+it is a real reduction in automated coverage, recorded here rather than hidden:
+a newly published Python advisory will now surface only when someone runs the
+command above. The outstanding finding is below, and it is not resolved.
+
+### Outstanding: four `orjson` advisories, no fix available
+
+`orjson 3.13.0` carries [PYSEC-2026-4403](https://osv.dev/PYSEC-2026-4403),
+[4404](https://osv.dev/PYSEC-2026-4404), [4405](https://osv.dev/PYSEC-2026-4405)
+and [4406](https://osv.dev/PYSEC-2026-4406). **These are open. The dependency is
+not secure, and nothing here should be read as saying it is.**
+
+No version resolves them, in either direction, which is why no fix was applied:
+
+- **No upgrade exists.** 3.13.0 is the newest release published, and all four
+  advisories record no fixed version.
+- **No downgrade exists either.** PYSEC-2026-4403 is `last_affected: 3.13.0`
+  from `2.0.10`, so clearing all four needs `orjson < 2.0.10` — while
+  `langgraph-checkpoint-postgres` and `langgraph-sdk` require `>=3.11.5` and
+  `langsmith` requires `>=3.9.14`. The ranges do not intersect.
+
+orjson is transitive; AgentFlow does not depend on it directly. Measured
+reachability, which **mitigates but does not remove** the exposure: the library
+is imported, because FastAPI loads it so `ORJSONResponse` can exist, but
+instrumenting `orjson.dumps` and `orjson.loads` across the whole backend suite
+recorded **zero calls**, with a negative control confirming the probe detects
+real ones. The application serialises through stdlib `JSONResponse`, and the
+checkpointer uses `ormsgpack`. Re-check when a fixed release appears, and apply
+it then.
 
 Resolved during the project, for the record:
 
@@ -235,6 +268,7 @@ Resolved during the project, for the record:
 | [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) | `picomatch` (high, ReDoS) | **Withdrawn upstream on 2026-11-18.** It was carried as the single accepted exception through M2–M4 because no fixed version existed; it has now been retracted from the advisory database and `pnpm audit` is clean with `picomatch` 4.0.7 still installed. The exception was removed rather than left in place. |
 | [PYSEC-2026-1845](https://github.com/advisories) | `pytest` | Fixed by upgrading to `pytest>=9.0.3` (resolved 9.2.0). A development dependency that never ships, but an unlisted advisory fails CI by design. |
 | ReDoS | `minimatch` | Pinned forward via a pnpm override. |
+| [GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84) | `parse5` (high, DoS via incorrect low-surrogate pairing) | Fixed on 2026-12-27 by raising `jsdom` from `^26.0.0` to `^27.0.1`, which resolves `parse5` to the patched 8.1.1. A development-only dependency reached through `vitest`; `pnpm audit --prod` was clean throughout. It had been invisible while the JavaScript audit shared a `continue-on-error` job with the Python one, and surfaced the moment that job's JavaScript step was made blocking. |
 | four advisories | LangGraph checkpoint packages, `starlette` | Resolved by version floors recorded in `pyproject.toml` with their advisory IDs. |
 
 The withdrawal is worth recording as a process point: an exception list is only

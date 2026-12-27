@@ -127,10 +127,28 @@ recorded separately rather than written back into a dated snapshot:
   orjson is not a declared dependency; it arrives through `langgraph-sdk`,
   `langgraph-checkpoint-postgres` and `langsmith`, whose constraints are
   open-ended lower bounds, so the dependency graph is not what blocks an
-  upgrade — the absence of a release is. The advisory job in CI is red for this
-  reason and is `continue-on-error` by design. Nothing was pinned, suppressed or
-  ignored. `pip-audit` prints eight rows for the four advisories, which is a
+  upgrade — the absence of a release is. A later check confirmed a downgrade is
+  impossible too: PYSEC-2026-4403 runs `2.0.10` to `last_affected: 3.13.0`, so
+  clearing all four needs `< 2.0.10`, below every consumer's floor.
+
+  **`pip-audit` no longer runs in CI.** The `continue-on-error` advisory job that
+  reported this was **removed on 2026-12-27** rather than left permanently red,
+  and the Python audit is now the manual command
+  `cd backend && uv run pip-audit --strict`. Nothing was pinned, suppressed or
+  ignored, and the finding is still open — `docs/security.md` is where it is
+  recorded. `pip-audit` prints eight rows for the four advisories, which is a
   duplication in its own output and not eight distinct findings.
+- **`pnpm audit` — the 2026-11-18 row said "clean", and that was true then.**
+  A **high-severity `parse5` advisory** (GHSA-wp8c-jm64-5g84, denial of service
+  through incorrect low-surrogate pairing) was published afterwards and went
+  unnoticed, because the JavaScript audit shared the always-red
+  `continue-on-error` job with the Python one. It surfaced on 2026-12-27 the
+  moment that step was moved into the Frontend job and made blocking, and was
+  **fixed the same day** by raising `jsdom` from `^26.0.0` to `^27.0.1`, which
+  resolves `parse5` to the patched 8.1.1 — verified in `pnpm-lock.yaml`, with
+  `pnpm install --frozen-lockfile` and all 58 frontend tests re-run. It was
+  development-only, reached through `vitest`, and `pnpm audit --prod` was clean
+  throughout.
 - **mypy — 70 source files, not 69, measured 2026-12-23** at commit `8fc8c7f`.
   `uv run mypy app` reports "no issues found in 70 source files", and both the
   tracked and on-disk counts of `app/**/*.py` agree at 70. The row above keeps

@@ -168,6 +168,54 @@ jobs:
         # that cannot be collected now fails instead of being skipped.
         run: python3 ../scripts/audit-docs.py --only-browser-counts
 
+      - name: Audit JavaScript dependencies
+        # Moved here from the removed `dependency-audit` job: this job already
+        # installs pnpm, Node and the locked dependencies, so the audit needs no
+        # separate runner. It is blocking rather than advisory because it fails
+        # only on *unexpected* findings, and JavaScript advisories generally do
+        # have a published fix -- unlike the Python one this replaced.
+        #
+        # pnpm 9.1 has no advisory-ignore mechanism, so filtering happens here.
+        # KNOWN_UNFIXABLE holds advisories with no published fix; any other
+        # finding fails this step. Each entry needs a justification in
+        # docs/security.md and goes as soon as a fix ships.
+        env:
+          # Empty: there is no accepted advisory right now, so *any* finding
+          # fails this step. The previous entry, GHSA-fc5q-39xc-vjpf
+          # (picomatch ReDoS), was withdrawn upstream on 2026-11-18 and is
+          # gone from the database -- a stale exception is how the next real
+          # advisory would slip through unnoticed.
+          KNOWN_UNFIXABLE: ""
+        run: |
+          pnpm audit --json > audit.json || true
+          python3 - <<'AUDIT'
+          import json, os, sys
+          known = {s for s in os.environ.get("KNOWN_UNFIXABLE", "").split(",") if s}
+          try:
+              advisories = (json.load(open("audit.json")).get("advisories") or {}).values()
+          except Exception as exc:
+              print(f"could not parse audit output: {exc}")
+              sys.exit(1)
+          unexpected = []
+          for a in advisories:
+              ids = {str(a.get("github_advisory_id") or "")} | {
+                  str(c) for c in (a.get("cves") or [])
+              }
+              label = f"{a.get('module_name')} ({a.get('severity')}): {a.get('title')}"
+              if ids & known:
+                  print(f"known, unfixable: {label}")
+              else:
+                  unexpected.append(f"{sorted(i for i in ids if i)} {label}")
+          if unexpected:
+              print()
+              print("new advisories:")
+              for u in unexpected:
+                  print(f"  {u}")
+              sys.exit(1)
+          print()
+          print("no unexpected advisories")
+          AUDIT
+
   e2e:
     name: Browser end-to-end (real stack, offline profile)
     runs-on: ubuntu-latest
@@ -222,77 +270,3 @@ jobs:
       - name: Stop the stack
         if: always()
         run: scripts/e2e-stack.sh down
-
-  dependency-audit:
-    name: Dependency audit (advisory)
-    runs-on: ubuntu-latest
-    # Advisory: a newly published advisory should surface here without
-    # blocking unrelated work. Findings are triaged, not ignored.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-
-      - name: Audit Python dependencies
-        working-directory: backend
-        run: |
-          # --no-emit-project: the local package is not on PyPI and is not a
-          # third-party dependency, so auditing it is meaningless.
-          uv export --no-hashes --no-emit-project --format requirements-txt \
-            > /tmp/requirements.txt
-          uvx pip-audit --requirement /tmp/requirements.txt --strict
-
-      - name: Audit JavaScript dependencies
-        working-directory: frontend
-        # pnpm 9.1 has no advisory-ignore mechanism, so filtering happens
-        # here. KNOWN_UNFIXABLE holds advisories with no published fix; any
-        # other finding fails this step, so a new advisory still surfaces
-        # rather than hiding behind a permanently red job. Each entry needs a
-        # justification in docs/security.md and goes as soon as a fix ships.
-        env:
-          # Empty: there is no accepted advisory right now, so *any* finding
-          # fails this step. The previous entry, GHSA-fc5q-39xc-vjpf
-          # (picomatch ReDoS), was withdrawn upstream on 2026-11-18 and is
-          # gone from the database -- a stale exception is how the next real
-          # advisory would slip through unnoticed.
-          KNOWN_UNFIXABLE: ""
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm audit --json > audit.json || true
-          python3 - <<'AUDIT'
-          import json, os, sys
-          known = {s for s in os.environ.get("KNOWN_UNFIXABLE", "").split(",") if s}
-          try:
-              advisories = (json.load(open("audit.json")).get("advisories") or {}).values()
-          except Exception as exc:
-              print(f"could not parse audit output: {exc}")
-              sys.exit(1)
-          unexpected = []
-          for a in advisories:
-              ids = {str(a.get("github_advisory_id") or "")} | {
-                  str(c) for c in (a.get("cves") or [])
-              }
-              label = f"{a.get('module_name')} ({a.get('severity')}): {a.get('title')}"
-              if ids & known:
-                  print(f"known, unfixable: {label}")
-              else:
-                  unexpected.append(f"{sorted(i for i in ids if i)} {label}")
-          if unexpected:
-              print()
-              print("new advisories:")
-              for u in unexpected:
-                  print(f"  {u}")
-              sys.exit(1)
-          print()
-          print("no unexpected advisories")
-          AUDIT

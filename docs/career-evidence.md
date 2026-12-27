@@ -223,25 +223,32 @@ now prints `chromium 33 + firefox 1 = 34 tests collected`.
 
 ## 8. CI/CD and dependency security
 
-✅ **Five CI jobs** on HEAD `8fc8c7f` (run `51417704929`): Backend (lint,
-types, boundaries, tests) · Frontend (lint, types, tests, build) · Browser
-end-to-end against a real stack, offline profile · Secret scan · Dependency
-audit. **The four blocking jobs pass**; on `8fc8c7f` backend reported 456
-passed and 20 skipped and browser end-to-end 34 passed. The backend suite now
+✅ **Four CI jobs, all blocking**: Secret scan · Backend (lint, types,
+boundaries, tests) · Frontend (lint, types, tests, build, JavaScript
+dependency audit) · Browser end-to-end against a real stack, offline profile.
+**There is no `continue-on-error` job**, so a red check means something is
+actually wrong. On HEAD `8fc8c7f` (run `51417704929`) backend reported 456
+passed and 20 skipped and browser end-to-end 34 passed; the backend suite now
 stands at **459 passed, 20 skipped**.
 
-⚠️ **The dependency audit fails, and is `continue-on-error` by design** —
-"a newly published advisory should surface here without blocking unrelated
-work. Findings are triaged, not ignored." It reports four advisories against
-`orjson 3.13.0` (PYSEC-2026-4403/4404/4405/4406). **No patched release
-exists**: 3.13.0 is the newest version published, and every advisory records
-no fixed version. orjson arrives transitively via `langgraph-sdk`,
-`langgraph-checkpoint-postgres` and `langsmith`. Measured reachability: the
-library is imported — FastAPI loads it so `ORJSONResponse` can exist — but
-instrumenting `orjson.dumps`/`loads` across the whole backend suite recorded
-**zero calls**, with a negative control confirming the probe detects real
-ones. The application uses stdlib `JSONResponse`, and the checkpointer
-serialises through `ormsgpack`, not orjson.
+⚠️ **An advisory job was removed rather than left permanently red.** Through
+M8 a fifth `continue-on-error` job audited both ecosystems, and it failed
+continuously on four `orjson 3.13.0` advisories that have **no fix in either
+direction** — no release above 3.13.0 exists, and the floors required by
+`langgraph-checkpoint-postgres`, `langgraph-sdk` and `langsmith` rule out a
+downgrade. On 2026-12-27 the job was deleted, its JavaScript half was moved
+into the Frontend job as a **blocking** step, and the Python audit became a
+documented manual command. The orjson finding is **open and recorded**, not
+suppressed: `docs/security.md` carries the advisories, the reachability
+measurement and the reason no fix was applied.
+
+The engineering point is the one the removal exposed. Making the JavaScript
+half blocking immediately surfaced a **high-severity `parse5` advisory**
+(GHSA-wp8c-jm64-5g84) that had been sitting unnoticed behind the always-red
+job — a fixed release existed the whole time. It was resolved by raising
+`jsdom` to `^27.0.1`, which pulls the patched `parse5` 8.1.1, verified against
+the lockfile with all 58 frontend tests still passing. A check nobody can act
+on is worse than no check, because it hides the ones that are actionable.
 
 ✅ **Secrets never committed.** Only `*.example` files are tracked; gitleaks
 runs pre-commit and in CI; hooks are never bypassed.
