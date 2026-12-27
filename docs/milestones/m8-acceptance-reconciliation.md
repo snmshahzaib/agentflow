@@ -107,7 +107,7 @@ All six ran in CI run `51417704929` as part of **456 passed, 20 skipped**.
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Suite green and pasted into `docs/testing.md` | **Partially satisfied** | The page exists and carries a results table, but its figures are a dated snapshot from 2026-11-18 and the backend total now reads **452** against **456** collected at this commit. See "Open items" below |
+| Suite green and pasted into `docs/testing.md` | **Satisfied** — *verdict revised 2026-12-24, see the update at the end* | The page carries the results table. Its stale backend total was corrected in `d201c6c`, the provenance of each row is now dated, and the total is phrased so that `scripts/audit-docs.py` checks it — a drift fails CI, proven by planting a wrong figure |
 | All docs written from the implemented system, incl. `docs/model-configuration.md` | **Satisfied** | `docs/model-configuration.md` exists; `scripts/audit-docs.py` reports **118 documentation claims check out** across the living documents |
 | Mermaid renders | **Satisfied** | Run `51417704929`, Frontend job, step `Documentation diagrams` (`pnpm check:diagrams`) `success` |
 | Screenshots from the running app | **Satisfied** | `scripts/capture-screenshots.sh`, and the Playwright `screenshots` project that `scripts/audit-docs.py` deliberately excludes from test counts |
@@ -145,21 +145,58 @@ recorded deviation, not a silent substitution.
 
 ## Open items this reconciliation surfaced
 
-1. **`docs/testing.md` figures are stale and unguarded.** The page states that
-   `scripts/audit-docs.py` "checks the counts on this page … so a stale figure
-   fails CI". Its backend total reads **452**; **456** are collected at this
-   commit. The audit's claim pattern requires the digits to be followed by
-   `passed` or `backend`, and the table cell is a bare `**452**`, so **no check
-   covers it**. Whether to re-date the page from a fresh run, patch the single
-   figure, or widen the audit's pattern is the owner's call — widening the
-   pattern is a CI-behaviour change and out of scope for a documentation task.
-2. **"Demo script rehearsed" is unevidenced** and probably unevidenceable now.
+1. ~~**`docs/testing.md` figures are stale and unguarded.**~~ **Resolved
+   2026-12-23** in `d201c6c` and `a2a5b7f`. The backend rows were re-measured
+   and dated, the framing now states exactly which claims the audit enforces,
+   and the total is written in the form the audit matches, so a drift fails CI
+   rather than sitting there. Verified by planting a wrong figure and watching
+   the audit reject it.
+2. **"Demo script rehearsed" — satisfied in substance, with the caveat stated.**
+   `docs/demo/agentflow-demo.gif` and `agentflow-demo.mp4` are a 30-second
+   walkthrough — submit, five stages, claims and sources, revision, approval,
+   export — published in the README with its provenance recorded on README:25
+   ("recorded against the local stack in offline demo mode"). That is an
+   artefact of the demo being performed end to end. **There is no separate
+   written demo-script document**, so if the criterion is read as requiring one,
+   it is unmet; if it is read as requiring the demo to have been run through,
+   the recording evidences it. Recorded both ways rather than resolved by
+   assertion.
 3. **M7's deployment clauses remain deferred**, which is what keeps AgentFlow
    *in progress* rather than complete under
-   `PORTFOLIO-ROADMAP.md` §"The milestone contract".
+   `PORTFOLIO-ROADMAP.md` §"The milestone contract". Unchanged — no host exists.
 
 **No criterion was found unmet that the project claims to have met.** The
 substitutions and deviations are the evaluation script's rename to
-`run_evals.py`,
-the M7A/M7B split with the deployment clause deferred, and one unevidenced
-rehearsal.
+`run_evals.py`, the M7A/M7B split with the deployment clause deferred, and the
+demo-script reading above.
+
+---
+
+## Update — 2026-12-24
+
+Written against commit `a2a5b7f` plus the uncommitted work described here. The
+body above is left as written on 2026-12-23; this section records what changed
+since, and the one verdict it revises is marked inline.
+
+**Counts have moved.** The backend suite is now **459 passed, 20 skipped**
+(unit 285 + 8 skipped, integration 174 + 12 skipped). Run `51417704929` reported
+456; three tests were added since, described below. Coverage is unchanged at 91%
+(2,843 statements, 253 uncovered) because the new tests exercise configuration
+rather than `app/`.
+
+**Two repository-side gaps closed, both found by re-inspecting rather than by
+reading the previous report:**
+
+| Gap | Resolution | Verification |
+|---|---|---|
+| The production port isolation added in `b21a0d9` had **no regression test**. Removing a `ports: !override []` would have been silent, and Compose concatenates `ports` lists, so Postgres and Redis would have been published again | `backend/tests/test_deploy_ports.py` — three tests asserting that every service the base file publishes is reset in the overlay, that Caddy publishes exactly 80/tcp, 443/tcp and 443/udp, and that nothing else declares a published port | Negative-controlled three ways: removing Postgres's reset, changing Caddy's ports, and giving the API a published port each fail the suite (exit 1); the unmodified overlay passes. Asserted against the compose files directly, so it needs no Docker daemon in CI |
+| **`caddy` and `frontend` had no healthcheck.** `restart: always` covers a crash but not a hung-but-listening process | Healthchecks added to both in the production overlay. `migrate` is deliberately left without one — it is a one-shot job — and `api` carries one in its image | Both probe commands were run against the real base images (`caddy:2-alpine`, `nginx:1.27-alpine`) and then through Docker's health machinery with the exact configured command: both report `healthy`. A deliberately wrong probe reports `unhealthy`, so the mechanism discriminates |
+
+**The frontend healthcheck is nginx liveness only.** It answers from the SPA
+bundle, so a pass means "nginx is serving", not "the API is up" — the same trap
+that made `/health` through the frontend a false pass. Application readiness is
+`GET /ready` through Caddy, and the overlay comments say so.
+
+**Unchanged:** M7's deployment clauses are still deferred, AgentFlow is still
+not deployed, and M8 acceptance still requires the owner's approval. Nothing in
+this update supplies it.
