@@ -67,3 +67,54 @@ of `planning/agentflow-bounded-closure-plan.md`.
 
 **Status is unchanged: AgentFlow is in progress.** Public is not deployed, and
 neither is complete.
+
+---
+
+## Update — 2026-12-27: the §8 deployment decision is settled as deferred
+
+§8 item 2 of the report left blocker 5 open with two ways to settle it: provision
+a host, or accept it as a permanent deferral. **It is settled as deferred**, and
+this records the basis rather than leaving the choice open.
+
+**The brief hosting was researched against.** Zero recurring cost; **no payment
+card and no verification hold**; always-on availability while the developer's
+laptop is off; at least 4 GB of memory; persistent storage; and support for the
+existing multi-container Compose stack — PostgreSQL, Redis, the API, the worker,
+the frontend and Caddy.
+
+**The outcome. No provider met all six.** Each candidate failed on an identified
+requirement, not on judgement. The pattern is structural: free always-on compute
+with real memory is a common target for abuse, so card verification is close to
+universal, and the providers that skip it compensate by dropping always-on
+operation, persistence or memory. Managed free PostgreSQL and Redis do exist
+without a card, but the compute tier — API, worker, frontend and Caddy, always
+on, with persistent storage and no card — has no home, so splitting the
+architecture would not have rescued it either.
+
+**Tailscale Funnel was considered and not adopted.** It satisfies every
+requirement except availability: it is free, needs no card, carries the full
+Compose stack with persistent storage, and serves public HTTPS — and it is
+already proven elsewhere in this portfolio. But a Funnel depends on the
+developer's laptop staying online, so it does not provide always-on availability
+and was not adopted as the public deployment.
+
+**What this does and does not mean.**
+
+- **AgentFlow is implemented and locally runnable.** A clean clone runs with
+  `docker compose up --build`, which is independently verified and unchanged by
+  this decision.
+- **Public deployment is deferred until a qualifying host becomes available.**
+  Deferred, not abandoned, and not attempted and failed.
+- **There is no production deployment and no public live demo**, and none is
+  claimed anywhere in this repository.
+- **The deployment instructions remain available.** [`../deployment.md`](../deployment.md)
+  keeps the full procedure, prepared and locally verified, ready to execute if a
+  qualifying host becomes available.
+- **Blocker 5 stays open by definition.** Hosted secret handling cannot be
+  executed without a host; deferring the host does not clear the gate.
+
+**Project status is unchanged: in progress, not complete.** Deferring deployment
+does not make the project complete — `PORTFOLIO-ROADMAP.md` §"The milestone
+contract" requires a deployed, smoke-tested public environment with recorded URLs
+before a *project* is complete, and that remains unmet. The M8 report itself is
+unchanged; §8 item 1, the owner's approval, is still outstanding.

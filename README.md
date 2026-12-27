@@ -7,7 +7,7 @@ check every claim against the sources actually retrieved, and draft a report. Th
 **pauses for a human** — and nothing can be exported until a reviewer approves it.
 
 > **Status: feature-complete (8 of 8 milestones).** Runs end to end with one
-> `docker compose up` and no API keys. It is not publicly hosted yet; the deployment procedure
+> `docker compose up` and no API keys. It is not publicly hosted; the deployment procedure
 > is prepared and the remaining gate is listed under [Known limitations](#known-limitations).
 
 **At a glance**
@@ -366,11 +366,26 @@ fabricated citations still do not resolve, and the limitations section still rep
 
 Stated because a portfolio project that lists none is not being honest.
 
-- **Not publicly hosted yet.** It has run only on a local Docker host. Five gates must be
-  cleared before any public deployment. Four are implemented and tested: access control,
+- **Not publicly hosted. Public deployment is deferred until a qualifying host becomes
+  available** — deferred, not abandoned. It has run only on a local Docker host. Five gates must
+  be cleared before any public deployment. Four are implemented and tested: access control,
   daily usage and spend ceilings, per-session task limits, and rate limiting under concurrency
   and Redis failure. The fifth, hosted secret handling, is a written procedure that has not
-  been executed because no host exists yet ([deployment gates](docs/security.md#deployment-blockers)).
+  been executed because no host exists ([deployment gates](docs/security.md#deployment-blockers)).
+
+  Hosting was researched in December 2026 against a fixed brief: zero recurring cost, **no
+  payment card and no verification hold**, always-on availability while the developer's laptop is
+  off, at least 4 GB of memory, persistent storage, and support for the existing multi-container
+  Compose stack. **No provider met all six.** Candidates failed on an identified requirement
+  rather than on judgement — free always-on compute with real memory is a common target for
+  abuse, so card verification is close to universal, and the providers that skip it compensate by
+  dropping always-on operation, persistence or memory.
+
+  Self-hosting behind a Tailscale Funnel meets every requirement except availability, because it
+  depends on the developer's laptop staying online, so it was not adopted as the public
+  deployment. **There is no production deployment and no public live demo.** The procedure in
+  [`docs/deployment.md`](docs/deployment.md) is prepared and locally verified, and remains ready
+  to execute if a qualifying host becomes available.
 - **No performance or load figures.** None are measured, so none are claimed.
 - **Live evidence is from free models only.** The paid profile is implemented, disabled and
   untested. Free preview models are materially weaker, and the live results were produced with
