@@ -6,9 +6,12 @@ Submit a research question. Five graph stages plan it, retrieve evidence, synthe
 check every claim against the sources actually retrieved, and draft a report. The workflow then
 **pauses for a human** — and nothing can be exported until a reviewer approves it.
 
-> **Status: feature-complete (8 of 8 milestones).** Runs end to end with one
-> `docker compose up` and no API keys. It is not publicly hosted; the deployment procedure
-> is prepared and the remaining gate is listed under [Known limitations](#known-limitations).
+> **Status: engineering complete (8 of 8 milestones). M8 closed, approved by the
+> repository owner on 2026-12-27.** Runs end to end with one `docker compose up` and no
+> API keys. **Public deployment is permanently deferred by owner decision** — it is not
+> publicly hosted, there is no public live demo, and hosted secret handling was never
+> executed. The deployment procedure is prepared but unexecuted; see
+> [Known limitations](#known-limitations).
 
 **At a glance**
 
@@ -366,8 +369,9 @@ fabricated citations still do not resolve, and the limitations section still rep
 
 Stated because a portfolio project that lists none is not being honest.
 
-- **Not publicly hosted. Public deployment is deferred until a qualifying host becomes
-  available** — deferred, not abandoned. It has run only on a local Docker host. Five gates must
+- **Not publicly hosted. Public deployment is permanently deferred by the owner's decision
+  of 2026-12-27** — a deliberate decision, not an abandoned task. AgentFlow is a locally-run
+  project. It has run only on a local Docker host. Five gates must
   be cleared before any public deployment. Four are implemented and tested: access control,
   daily usage and spend ceilings, per-session task limits, and rate limiting under concurrency
   and Redis failure. The fifth, hosted secret handling, is a written procedure that has not
@@ -383,9 +387,11 @@ Stated because a portfolio project that lists none is not being honest.
 
   Self-hosting behind a Tailscale Funnel meets every requirement except availability, because it
   depends on the developer's laptop staying online, so it was not adopted as the public
-  deployment. **There is no production deployment and no public live demo.** The procedure in
-  [`docs/deployment.md`](docs/deployment.md) is prepared and locally verified, and remains ready
-  to execute if a qualifying host becomes available.
+  deployment. **There is no production deployment and no public live demo, and hosted secret
+  handling was never executed** — the fifth gate is deferred, not completed, so the deployment
+  controls were not carried out. The procedure in
+  [`docs/deployment.md`](docs/deployment.md) is prepared and locally verified, and it is retained
+  in case the decision is ever revisited; under the current decision it will not be executed.
 - **No performance or load figures.** None are measured, so none are claimed.
 - **Live evidence is from free models only.** The paid profile is implemented, disabled and
   untested. Free preview models are materially weaker, and the live results were produced with
@@ -411,8 +417,13 @@ Stated because a portfolio project that lists none is not being honest.
 | M6 | Documentation, verification, evaluation harness | complete |
 | M7A | Deployment preparation, hosting assessment, security gates | complete |
 | M7B | Publication readiness | complete |
-| M8 | Final review and publication preparation | **complete — awaiting review** |
-| M8 | Completion report | **written — awaiting owner approval** ([report](docs/milestones/m8-report.md)) |
+| M8 | Final review and publication preparation | **complete** |
+| M8 | Completion report | **approved by owner 2026-12-27 — M8 closed** ([report](docs/milestones/m8-report.md)) |
+
+**AgentFlow is CLOSED: engineering complete; public deployment permanently deferred by owner
+decision.** Engineering and publication preparation are finished and the completion report is
+approved. Closure is not a claim of deployment — the disclosures under
+[Known limitations](#known-limitations) stand in full.
 
 Each milestone has a report in [`docs/milestones/`](docs/milestones/) recording what was
 verified, what was not, and what went wrong.

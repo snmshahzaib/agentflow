@@ -118,3 +118,36 @@ does not make the project complete — `PORTFOLIO-ROADMAP.md` §"The milestone
 contract" requires a deployed, smoke-tested public environment with recorded URLs
 before a *project* is complete, and that remains unmet. The M8 report itself is
 unchanged; §8 item 1, the owner's approval, is still outstanding.
+
+---
+
+## Update — 2026-12-27: M8 is approved and closed
+
+**The owner approved the M8 completion report on 2026-12-27 and accepted public
+deployment as a permanent deferral.** Both of the closure requirements that the
+report's §8 had listed as outstanding are now settled, and the report records
+this directly.
+
+The dated statements earlier in this document — "status is unchanged: in
+progress", and deployment "deferred until a qualifying host becomes available" —
+were accurate when written and are preserved as written. They are superseded by
+this entry on two points: the deferral is now **permanent by decision** rather
+than pending a host, and the owner's approval is no longer outstanding.
+
+**What has not changed:**
+
+- **Blocker 5 is still not cleared.** Hosted secret handling has never been
+  executed, because no host exists. It is deferred, not completed, and the
+  deployment controls were not carried out.
+- **There is no production deployment and no public live demo.**
+- **The measurements and limitations in the M8 report are untouched.** The
+  approval changed that report's status and its closure requirements, not its
+  evidence.
+- **"Engineering complete" is not the milestone contract's "project
+  complete".** `PORTFOLIO-ROADMAP.md` requires a deployed, smoke-tested public
+  environment with recorded URLs before a *project* is complete, and the
+  permanent deferral means AgentFlow does not meet that bar and is not claimed
+  to. The closure status below is deliberately scoped to engineering.
+
+**Status: CLOSED — engineering complete; public deployment permanently deferred
+by owner decision.**

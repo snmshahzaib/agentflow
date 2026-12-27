@@ -1,13 +1,20 @@
 # M8 completion report — final review and publication preparation
 
-**Status: awaiting the repository owner's approval.** M8 is not complete until
-that approval is given. This report exists because the README's own status
-table recorded "M8 | Completion report | not started", and a milestone cannot
-close without one.
+**Status: APPROVED by the repository owner on 2026-12-27. M8 is complete.**
+This report exists because the README's own status table recorded
+"M8 | Completion report | not started", and a milestone cannot close without
+one. The engineering and publication-preparation closeout is **complete**.
 
-**Written: 2026-12-19.** Every figure below was produced by a command that ran
-during this closure, or is cited from an artefact in this repository with its
-location named. Where something was *not* re-run, it says so.
+In the same decision the owner **accepted public deployment as a permanent
+deferral**. AgentFlow is a locally-run project by decision, not by oversight —
+see §5.
+
+**Written: 2026-12-19. Approved 2026-12-27.** Every figure below was produced
+by a command that ran during this closure, or is cited from an artefact in
+this repository with its location named. Where something was *not* re-run, it
+says so. **The findings below are preserved as written and as approved** —
+the 2026-12-27 approval updated this report's status and its closure
+requirements, and changed none of its evidence, measurements or limitations.
 
 ---
 
@@ -160,16 +167,34 @@ total that **this closure did not reproduce**. The M7A evidence stands as
 approved; this report does not re-assert it.
 
 Item 5 cannot be called done: no host exists, so nothing has been carried out.
-It is recorded as an accepted deferral rather than a cleared gate.
+**Hosted secret handling remains unexecuted.** The procedure is written and
+reviewed, and it has never been run against a real hosted environment, because
+there is no such environment to run it against. It is recorded as a permanently
+deferred gate, **not a cleared one**, and nothing in this closure should be read
+as saying the deployment controls were completed.
 
-**The honest reading:** four gates are cleared, one is blocked on the absence
-of a host, and the project is not deployed.
+**Public deployment is permanently deferred by the owner's decision of
+2026-12-27.** This followed an evaluation of Hetzner, Oracle Cloud Always Free
+and Hostless, none of which qualified within the project's constraints — no
+payment card, and the free tiers that remained were too small to run the stack.
+The deferral is a decision, not an open task: blocker 5 is closed as deferred
+and is no longer a closure requirement. Should a qualifying host appear later,
+item 5 is the gate to execute first.
+
+**The honest reading:** four gates are cleared, the fifth is permanently
+deferred with its procedure unexecuted, and **the project is not deployed and
+is not going to be** under the current decision.
 
 ---
 
 ## 6. What is NOT claimed
 
-- **No deployment.** No hosted environment has ever existed.
+- **No deployment.** No hosted environment has ever existed, and public
+  deployment is now permanently deferred by owner decision.
+- **No public live demo.** There is no URL to visit.
+- **Hosted secret handling was never executed.** The procedure exists on paper
+  only; deployment blocker 5 is deferred, not completed. The deployment
+  controls were not carried out.
 - **No performance or load figures.** None are measured, so none are claimed.
 - **Live evidence is from free models only.** The paid profile is implemented,
   disabled and untested. Free preview models are materially weaker.
@@ -204,15 +229,26 @@ of a host, and the project is not deployed.
 
 ---
 
-## 8. Outstanding before the project can be called complete
+## 8. Closure
 
-1. **The owner's approval of this report.**
-2. A decision on deployment: either clear blocker 5 by provisioning a host —
-   which needs approval and a cost assessment — or accept it as a permanent
-   deferral and state that AgentFlow is a locally-run project.
-3. `docs/career-evidence.md`, following the twelve-section shape used
-   elsewhere in this portfolio.
+**Both closure requirements are settled.** The two items this section
+previously listed as outstanding were the owner's approval of this report and
+a decision on deployment; both were given on 2026-12-27 — approval of the
+report, and acceptance of public deployment as a permanent deferral. Neither
+is a closure requirement any longer, and no hosting work remains open.
 
-Until 1 and 2 are settled, the honest status is **in progress**: the
-implementation and its tests are substantially complete, the repository is
-public, and the application is not deployed.
+`docs/career-evidence.md` was listed as a third item. It is **reclassified as
+an optional portfolio enhancement, not a closure blocker** — it was always a
+presentation artefact rather than a milestone deliverable. It exists, having
+been committed in `94fba71`, and it is not a condition of M8 either way.
+
+What closure does *not* mean is set out in §6 and §5: there is no deployment,
+no public live demo, and hosted secret handling has never been executed. Those
+disclosures stand unchanged.
+
+---
+
+## Status
+
+**CLOSED — engineering complete; public deployment permanently deferred by
+owner decision.**
