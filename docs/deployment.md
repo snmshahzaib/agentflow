@@ -188,6 +188,155 @@ ufw status verbose                        # 22, 80, 443 ALLOW; default deny inco
 ss -ltnpH | grep -vE '127\.0\.0\.1|::1'   # expect only :22, :80, :443
 ```
 
+### On Oracle Cloud, the firewall is in two places and `ufw` is not one of them
+
+**This subsection applies only to Oracle Cloud Infrastructure.** Step 4 above is
+correct for an ordinary VPS. On OCI it is **not sufficient**, and following it
+alone leaves a host that answers SSH and nothing else — Caddy will fail to get a
+certificate and the site will not load.
+
+Oracle's own documentation states that three independent layers govern access,
+and names the instance's own firewall as one of them:
+
+> "Compute instances running platform images also have OS firewall rules that
+> control access to the instance. When troubleshooting access to an instance,
+> ensure that all the following items are set correctly: the rules in the
+> network security groups that the instance is in; the rules in the security
+> lists associated with the instance's subnet; **the instance's OS firewall
+> rules**."
+>
+> — [Security Rules](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm)
+
+#### 1. The VCN security list does not allow 80 or 443
+
+A new VCN's default security list permits, inbound, only SSH on 22 from
+Oracle's authorized ranges plus two ICMP rules; egress is allow-all. **Ports 80
+and 443 are not in it**, and all default rules are stateful
+([Security Lists](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securitylists.htm)).
+
+Add two ingress rules to the subnet's security list — Console → Networking →
+Virtual Cloud Networks → *your VCN* → Security Lists → *default* → Add Ingress
+Rules:
+
+| Stateless | Source type | Source CIDR | Protocol | Dest. port | Description |
+|---|---|---|---|---|---|
+| **unchecked** | CIDR | `0.0.0.0/0` | TCP | `80` | Caddy HTTP, ACME challenge and the redirect |
+| **unchecked** | CIDR | `0.0.0.0/0` | TCP | `443` | Caddy HTTPS |
+
+**Leave "Stateless" unchecked**, i.e. stateful. Oracle's own Ubuntu tutorials
+tick it, but a stateless rule needs a matching egress rule to let replies out
+and takes the traffic out of connection tracking; every rule in the default list
+is stateful, and a public web listener has no reason to differ. Add 443 as well
+as 80 — the tutorials only open 80 because they serve plain HTTP, whereas this
+deployment terminates TLS.
+
+**Do not add ingress rules for 5433, 6380, 8000 or 8080.** Nothing needs them
+and §"The firewall will not save you here" explains why the overlay publishes
+none of them.
+
+#### 2. The Ubuntu image drops 80 and 443 in iptables, regardless
+
+Oracle's Ubuntu images ship a populated `iptables` ruleset whose `INPUT` chain
+ends in a REJECT, so inbound 80/443 is dropped at the instance even once the
+security list permits it. Oracle's own Ubuntu walkthrough has you edit it
+directly — its HTTP step is
+
+```bash
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+sudo netfilter-persistent save
+```
+
+— from [Free Tier: Install WordPress on an Ubuntu
+Instance](https://docs.oracle.com/en-us/iaas/Content/developer/wp-on-ubuntu/01-summary.htm).
+
+**Do not copy the `6` literally.** It is the position that happened to sit above
+the REJECT in the image Oracle wrote that tutorial against. Read the chain and
+insert above whatever line the REJECT is actually on, because a rule added after
+it never matches:
+
+```bash
+# Where is the REJECT? Note its line number.
+sudo iptables -L INPUT --line-numbers -n
+
+# Insert both rules immediately above it. Replace N with that line number;
+# adding 80 first shifts the REJECT down by one, so 443 also goes at N.
+sudo iptables -I INPUT N -m state --state NEW -p tcp --dport 80 -j ACCEPT
+sudo iptables -I INPUT N -m state --state NEW -p tcp --dport 443 -j ACCEPT
+
+# Persist. Without this the rules vanish on reboot.
+sudo netfilter-persistent save
+```
+
+**`ufw` is the wrong tool here.** It writes its own chains and does not manage
+the rules Oracle's image installs, so enabling it neither removes the REJECT nor
+reliably orders around it. On OCI, edit `iptables` as above and leave `ufw`
+disabled — `sudo ufw status` should read `inactive`.
+
+**SSH stays reachable throughout.** Both commands insert *above* the REJECT and
+neither touches the existing rule permitting 22, so the session you are typing
+into is unaffected. Confirm with `sudo iptables -L INPUT --line-numbers -n`
+before closing the shell: the rule for 22 must still be present and above the
+REJECT.
+
+#### 3. Verify, from off the host
+
+Rule files prove intent, not reachability. Check the chain, then check from
+outside — and for the ports that must stay closed, from outside only, because
+`127.0.0.1` answers on the host whatever the firewall says.
+
+```bash
+# On the host: the two rules sit above the REJECT, and ufw is not involved.
+sudo iptables -L INPUT --line-numbers -n | head -20
+sudo ufw status                      # expect: inactive
+
+# From your laptop: the public listeners answer.
+nc -vz -w5 $DEPLOY_DOMAIN 80         # expect: succeeded
+nc -vz -w5 $DEPLOY_DOMAIN 443        # expect: succeeded
+curl -sI "http://$DEPLOY_DOMAIN/"  | head -1   # expect: 308 -> https
+curl -fsS -o /dev/null -w '%{http_code} %{scheme}\n' "https://$DEPLOY_DOMAIN/"
+
+# From your laptop: nothing internal is reachable. All four must fail.
+for p in 5433 6380 8000 8080; do
+  nc -vz -w3 "$DEPLOY_DOMAIN" "$p" && echo "EXPOSED on $p -- stop and fix"
+done
+```
+
+A refusal on 80/443 *after* both layers are set usually means the iptables rule
+landed below the REJECT. Re-read the chain with `--line-numbers` rather than
+re-running the insert, which would add a second ineffective copy.
+
+#### 4. Docker publishes past the INPUT chain, so check the containers too
+
+Traffic to a published container port is DNAT'd in `nat/PREROUTING` and routed
+into the container's namespace, traversing `FORWARD` rather than `INPUT`. The
+`INPUT` REJECT therefore does not necessarily govern Caddy at all, and on some
+images published ports are reachable before `INPUT` is touched. That cuts both
+ways: it is why the ingress rules may appear to work sooner than expected, and
+why **the only trustworthy check that Postgres and Redis are closed is the
+off-host one above**, not the rule file.
+
+Confirm what Docker itself has published, and that the Compose network is doing
+the internal routing:
+
+```bash
+# Nothing but Caddy may appear with a host-side mapping.
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
+docker ps --format '{{.Names}}\t{{.Ports}}'
+#   expect: caddy  0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp, 0.0.0.0:443->443/udp
+#   expect: every other service showing only a container port, e.g. 5432/tcp
+
+# The host itself is not listening on the internal ports.
+sudo ss -ltnp | grep -E ':(5433|6380|8000|8080)\b' || echo 'nothing bound -- correct'
+
+# Internal reachability is by service name on the Compose network.
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml \
+  exec -T api sh -c 'getent hosts postgres redis'
+```
+
+`backend/tests/test_deploy_ports.py` asserts the same property in CI, so a
+regression in the overlay fails before it reaches a host — but it cannot know
+what a particular instance's firewall is doing, which is what §3 is for.
+
 ### The firewall will not save you here — only Caddy may publish
 
 **Docker publishes ports by writing `DOCKER` chain rules into iptables, which
