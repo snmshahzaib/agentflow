@@ -111,15 +111,25 @@ recorded separately rather than written back into a dated snapshot:
   2026-12-23 found **four unique unresolved advisories against `orjson 3.13.0`**
   — PYSEC-2026-4403, 4404, 4405 and 4406 — and **no patched release was
   available**: 3.13.0 was the newest version published, and every one of the
-  four recorded no fixed version. One of them, PYSEC-2026-4406, has a fix commit
-  upstream but no release containing it. orjson is not a declared dependency; it
-  arrives through `langgraph-sdk`, `langgraph-checkpoint-postgres` and
-  `langsmith`, whose constraints are open-ended lower bounds, so the dependency
-  graph is not what blocks an upgrade — the absence of a release is. The
-  advisory job in CI is red for this reason and is `continue-on-error` by
-  design. Nothing was pinned, suppressed or ignored. `pip-audit` prints eight
-  rows for the four advisories, which is a duplication in its own output and
-  not eight distinct findings.
+  four recorded no fixed version.
+
+  PYSEC-2026-4406 repays care when reading its record. It does carry a fix
+  commit, `506b3fa4` from 2023 — but that commit is **already contained in every
+  current release** (comparing it against the `3.13.0` tag reports the tag is
+  not behind it), and it fixed an **earlier** occurrence, the one OSV bounds as
+  3.8.4 through 3.8.9. The vulnerability was then **reintroduced at 3.10.6**,
+  and that occurrence has **no fix commit and no patched release**: OSV records
+  `last_affected: 3.13.0` rather than a `fixed` event. A fix commit in the
+  record is therefore not a fix awaiting release, and all four advisories remain
+  unresolved.
+
+  orjson is not a declared dependency; it arrives through `langgraph-sdk`,
+  `langgraph-checkpoint-postgres` and `langsmith`, whose constraints are
+  open-ended lower bounds, so the dependency graph is not what blocks an
+  upgrade — the absence of a release is. The advisory job in CI is red for this
+  reason and is `continue-on-error` by design. Nothing was pinned, suppressed or
+  ignored. `pip-audit` prints eight rows for the four advisories, which is a
+  duplication in its own output and not eight distinct findings.
 - **mypy — 70 source files, not 69, measured 2026-12-23** at commit `8fc8c7f`.
   `uv run mypy app` reports "no issues found in 70 source files", and both the
   tracked and on-disk counts of `app/**/*.py` agree at 70. The row above keeps
