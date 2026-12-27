@@ -86,6 +86,16 @@ services:
     # Caddy proxies to frontend:80 over the Compose network; no host binding.
     ports: !override []
     restart: always
+    # nginx liveness only. It answers from the SPA bundle, so a pass means
+    # "nginx is serving", NOT "the API is up" -- `/` falls through to
+    # index.html by design, which is why /health must never be probed here.
+    # Readiness for the application is GET /ready through Caddy.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     deploy:
       resources:
         limits:
@@ -95,6 +105,17 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: always
+    # Caddy's own admin API, which it serves on localhost:2019 by default and
+    # which the Caddyfile does not disable. It reports that the Caddy process
+    # is up and holding a config -- certificate state is not part of it, so
+    # confirm HTTPS separately after deploying.
+    healthcheck:
+      test:
+        ["CMD-SHELL", "wget -qO- http://127.0.0.1:2019/config/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     depends_on:
       - frontend
     ports:
